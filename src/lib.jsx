@@ -111,6 +111,7 @@ export const left = i => { const r = i.RunTimeTicks - (i.UserData?.PlaybackPosit
 
 // --- Icons ---
 const P = {
+  folder: <path d="M3.5 6.5h6l2 2.5h9v10h-17z" />, up: <path d="M12 19V5.5M6 11l6-6 6 6" />,
   lock: <path d="M6 11h12v8.5H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3" />,
   users: <><circle cx="9" cy="8.5" r="3.5" /><path d="M3 19.5c.6-3.6 3-5.5 6-5.5s5.4 1.9 6 5.5M15.5 5.3a3.5 3.5 0 0 1 0 6.4M18 14.6c1.6.9 2.6 2.5 3 4.9" /></>,
   clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>, key: <><circle cx="8" cy="12" r="4" /><path d="M12 12h8.5v3M17 12v2.5" /></>,

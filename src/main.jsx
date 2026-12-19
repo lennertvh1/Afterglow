@@ -26,7 +26,7 @@ function Watch({ id }) {
 function App() {
   const path = useLocation(), [, tick] = useState(0);
   useEffect(() => session.subscribe(() => tick(n => n + 1)), []);
-  if (own.state && (!session.user || path === '/who' || path === '/join')) return <Gate path={path} />;
+  if (own.state && (!session.user || own.state.choose || path === '/who' || path === '/join')) return <Gate path={path} />;
   if (!session.user) return <Door />;
   if (path === '/who') return <Door switching />;
   const [, a, b] = path.split('/');

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, avatar, backdrop, face, logo, login, logout, peek, poster, put, session, still } from './api.js';
+import { api, avatar, backdrop, face, logo, login, logout, own as alone, peek, poster, put, session, still } from './api.js';
+import { Filling } from './account.jsx';
 import { castMenu } from './cast.jsx';
 import { A, Icon, Mark, Problem, addDays, airDay, back, cap, code, dayLong, dayShort, epCode, go, hm, iso, left, menuAt, menuOn, monthShort, monthYear, progress, relDay, runtime, toast, until, useData, useRoom } from './lib.jsx';
 
@@ -86,6 +87,7 @@ export function Home() {
   if (!d) return error ? <Problem error={error} retry={reload} /> : <Loading />;
   const seenT = new Set(), picks = [...d.resume, ...d.next, ...d.films, ...d.series].filter(i => { const s = i.SeriesId || i.Id; return !seenT.has(s) && seenT.add(s); }).slice(0, 6);
   const top = picks.find(i => i.Id === pick) || picks[0];
+  if (!top && alone.state?.scan?.running) return <Filling />;
   if (!top) return <div class="page"><div class="notice panel"><h1>Nothing to watch yet</h1><p>Add movies or shows to your media folders and they will appear here. Meanwhile, you can follow shows in the calendar.</p><A class="btn main" href="/calendar">Open the calendar</A></div></div>;
   const started = top.UserData?.PlaybackPositionTicks > 0, playable = top.Type !== 'Series' && top.Type !== 'Season';
   return <div class="home">

@@ -9,7 +9,7 @@ services:
       # PUBLIC_URL: https://tv.example.com # your https address, for passkeys
     volumes:
       - afterglow-next-data:/data
-      - /path/to/shows:/media/shows:ro
-      - /path/to/movies:/media/movies:ro
+      - /path/to/media:/media:ro # you choose the folders for shows and movies in the app
+      # - /another/disk:/media/disk2:ro
 volumes:
   afterglow-next-data:

@@ -15,7 +15,7 @@ The image is available for amd64 and arm64. To update: `docker compose pull && d
 
 ## Without Jellyfin (test version)
 
-The `next` image can run on its own, in one container: [`compose.standalone.yaml`](compose.standalone.yaml). Leave out `JELLYFIN_URL`, mount your media read-only and open port 8421. The setup code for the first account is in the container log.
+The `next` image can run on its own, in one container: [`compose.standalone.yaml`](compose.standalone.yaml). Leave out `JELLYFIN_URL`, mount your media read-only and open port 8421. The setup code for the first account is in the container log. After that you choose the folders with your shows and movies; change them later in Settings. Everything under `/media` can be chosen.
 
 - Accounts: passwords are stored with Argon2id, sessions in a cookie that scripts cannot read, and repeated guesses are slowed down. Passkeys work when Afterglow has an https address; set `PUBLIC_URL` to that address, and `TRUST_PROXY=1` when a reverse proxy sits in front of it.
 - Profiles: up to 8 per account, each with its own history, list and settings, and an optional PIN.

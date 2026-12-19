@@ -21,7 +21,9 @@ export function parseEpisode(rel) {
   let season, episode, last; if (m) { season = +m[1]; episode = +m[2]; last = m[3] ? +m[3] : episode; }
   else { const dir = /^(?:season|seizoen|series|s)[ ._-]*(\d{1,4})$/i.exec(parts.at(-2) || ''), e = /(?:^|[ ._-])(?:episode|aflevering|ep?)[ ._-]?(\d{1,4})\b|^(\d{1,3})(?=[ ._-]|$)/i.exec(file); if (!dir || !e) return null; season = +dir[1]; last = episode = +(e[1] || e[2]); m = e; }
   if (last < episode || last - episode > 10) last = episode;
-  const show = parts.length > 1 ? nameAndYear(parts[0]) : nameAndYear(file.slice(0, m.index)); if (!show.name) return null;
+  // The show is the folder above the season, whichever folder was chosen as the top.
+  let d = parts.length - 2; while (d >= 0 && (/^(?:season|seizoen|series|s)[ ._-]*\d{1,4}$|^specials$/i.test(parts[d]) || /(?:^|[ ._-])s\d{1,4}[ ._-]?e\d/i.test(parts[d]))) d--;
+  const show = nameAndYear(d >= 0 ? parts[d].replace(/[ ._-]+s\d{1,2}(?=[ ._-]|$).*$/i, '') : file.slice(0, m.index)); if (!show.name) return null;
   const title = file.slice(m.index + m[0].length).replace(JUNK, '').replace(/^[ ._-]+|[ ._-]+$/g, ''); return { show, season, episode, last, title: / /.test(title) ? title : title.replace(/[._]+/g, ' ') };
 }
 export function parseMovie(rel) { const parts = rel.split('/'), dir = parts.length > 1 ? nameAndYear(parts.at(-2)) : null, file = nameAndYear(parts.at(-1)); return dir?.year ? dir : file; }
@@ -56,31 +58,35 @@ export class Library {
     for (const l of this.episodes.values()) l.sort((a, b) => (a.season || 1e4) - (b.season || 1e4) || a.episode - b.episode);
   }
   // Two copies of one episode: the better picture wins, the other stays untouched on disk.
-  scan() { return this.scanning ??= this.scanNow().catch(e => { this.state.error = e.message; this.log(`Library scan failed: ${e.message}`); }).finally(() => { this.state.running = false; this.state.at = this.now(); this.scanning = null; }); }
+  // Asked again while busy: run once more afterwards, so a change of folders is never missed.
+  scan(again) { if (this.scanning && again) return this.scanning.then(() => this.scan()); return this.scanning ??= this.scanNow().catch(e => { this.state.error = e.message; this.log(`Library scan failed: ${e.message}`); }).finally(() => { this.state.running = false; this.state.at = this.now(); this.scanning = null; }); }
   async scanNow() {
+    const roots = this.roots, all = [...roots.shows, ...roots.movies];
     Object.assign(this.state, { running: true, done: 0, total: 0, error: null }); const found = [], seen = new Set(), readable = [];
-    for (const kind of ['shows', 'movies']) for (const root of this.roots[kind]) { try { for await (const rel of walk(root)) found.push({ kind, root, rel, file: path.join(root, rel) }); readable.push(root); } catch (e) { this.state.error = `Cannot read ${root}: ${e.code || e.message}`; } }
+    for (const kind of ['shows', 'movies']) for (const root of roots[kind]) { try { for await (const rel of walk(root)) found.push({ kind, root, rel, file: path.join(root, rel) }); readable.push(root); } catch (e) { this.state.error = `Cannot read ${root}: ${e.code || e.message}`; } }
     this.state.total = found.length;
     const byPath = new Map([...this.items.values()].filter(i => i.path).map(i => [i.path, i])), jobs = [...found];
     await Promise.all([1, 2, 3].map(async () => { for (let f; (f = jobs.shift());) { try { await this.take(f, byPath, seen); } catch (e) { this.log(`Skipped ${f.rel}: ${e.message.split('\n')[0]}`); } this.state.done++; if (this.state.done % 10 === 0) this.index(); } }));
+    // Files outside the chosen folders leave the library; progress is kept for when they come back.
+    for (const i of [...this.items.values()]) if (i.path && !all.some(r => i.path.startsWith(`${r}/`))) this.drop(i.id);
     // A drive that is not mounted must never empty the library.
     for (const i of [...this.items.values()]) if (i.path && !seen.has(i.path) && readable.some(r => i.path.startsWith(`${r}/`)) && found.some(f => readable.includes(f.root) && i.path.startsWith(`${f.root}/`))) this.drop(i.id);
     const used = new Set([...this.items.values()].filter(i => i.type === 'Episode').map(i => i.series)); for (const i of [...this.items.values()]) if (i.type === 'Series' && !used.has(i.id)) this.drop(i.id);
     this.index(); for (const i of [...this.items.values()]) if (i.type !== 'Episode') await this.describe(i).catch(e => this.log(`No details for ${i.name}: ${e.message}`)); this.index();
   }
-  async take({ kind, rel, file }, byPath, seen) {
-    const s = await stat(file), old = byPath.get(file), same = old && old.size === s.size && old.mtime === Math.round(s.mtimeMs); if (same) { seen.add(file); return; }
-    const ep = kind === 'shows' ? parseEpisode(rel) : null; if (kind === 'shows' && !ep) return this.log(`No season and episode number in ${rel}`);
-    const media = await this.probeFile(file); if (!media.streams.some(x => x.Type === 'Video')) return; const t = this.now(), height = m => m.streams.find(x => x.Type === 'Video')?.Height || 0;
-    const base = { path: file, size: s.size, mtime: Math.round(s.mtimeMs), media };
+  async take({ kind, root, rel, file }, byPath, seen) {
+    const s = await stat(file), old = byPath.get(file), same = old && old.size === s.size && old.mtime === Math.round(s.mtimeMs); if (same && old.root === root && (old.type === 'Episode') === (kind === 'shows')) { seen.add(file); return; }
+    const ep = kind === 'shows' ? parseEpisode(rel) : null; if (kind === 'shows' && !ep) { if (old) this.drop(old.id); return this.log(`No season and episode number in ${rel}`); }
+    const media = same ? old.media : await this.probeFile(file); if (!media.streams.some(x => x.Type === 'Video')) return; const t = this.now(), height = m => m.streams.find(x => x.Type === 'Video')?.Height || 0;
+    const base = { root, path: file, size: s.size, mtime: Math.round(s.mtimeMs), media };
     if (ep) {
       const key = `${plain(ep.show.name)}:${ep.show.year || ''}`, series = idOf(`show:${key}`), id = idOf(`episode:${key}:${ep.season}:${ep.episode}`), there = this.items.get(id);
       if (!this.items.has(series)) this.put({ id: series, type: 'Series', name: ep.show.name, year: ep.show.year, added: t });
       if (there && there.path !== file && (seen.has(there.path) || await stat(there.path).catch(() => null)) && height(there.media) >= height(media)) return;
-      seen.add(file); this.put({ ...there, id, type: 'Episode', series, season: ep.season, episode: ep.episode, last: ep.last, fileTitle: ep.title, name: there?.name || ep.title || `Episode ${ep.episode}`, added: there?.added || t, ...base });
+      if (old && old.id !== id) this.drop(old.id); seen.add(file); this.put({ ...there, id, type: 'Episode', series, season: ep.season, episode: ep.episode, last: ep.last, fileTitle: ep.title, name: there?.name || ep.title || `Episode ${ep.episode}`, added: there?.added || t, ...base });
     } else {
       const m = parseMovie(rel), id = idOf(`movie:${plain(m.name)}:${m.year || ''}`), there = this.items.get(id); if (there && there.path !== file && (seen.has(there.path) || await stat(there.path).catch(() => null)) && height(there.media) >= height(media)) return;
-      seen.add(file); this.put({ ...there, id, type: 'Movie', name: there?.name || m.name, fileName: m.name, year: m.year, added: there?.added || t, ...base });
+      if (old && old.id !== id) this.drop(old.id); seen.add(file); this.put({ ...there, id, type: 'Movie', name: there?.name || m.name, fileName: m.name, year: m.year, added: there?.added || t, ...base });
     }
   }
   async describe(i) {

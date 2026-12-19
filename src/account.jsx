@@ -31,8 +31,9 @@ export function Gate({ path }) {
       <Field label="Name" name="name" autoComplete="username" autoCapitalize="none" maxLength="32" autoFocus /><NewPassword /></Form>
     : !s.account ? <Form title="Sign in" action="Sign in" busyText="Signing in" onDo={async f => { await auth('/signin', 'POST', f); enter(); }} extra={s.passkeys && window.PublicKeyCredential && <button type="button" class="btn" onClick={() => withPasskey().catch(e => setErr(e.message))}><Icon n="key" />Use a passkey</button>}>
       <Field label="Name" name="name" autoComplete="username" autoCapitalize="none" autoFocus /><Field label="Password" name="password" type="password" autoComplete="current-password" />{err && <p class="error" role="alert">{err}</p>}</Form>
+    : s.choose && s.profile && path !== '/who' ? <FirstFolders />
     : <Profiles />;
-  return <main class="door"><div class="lobby panel" data-form={!s.account || !!code}><Mark s={64} />{inner}</div></main>;
+  return <main class="door"><div class="lobby panel" data-form={!s.account || !!code || (s.choose && !!s.profile && path !== '/who')}><Mark s={64} />{inner}</div></main>;
 }
 
 function Profiles() {
@@ -58,6 +59,43 @@ function EditProfile({ p, done }) {
     <Field label="Name" value={name} onInput={e => setName(e.target.value)} maxLength="32" autoFocus autoComplete="off" />
     {p.locked && <label class="tick"><input type="checkbox" checked={unlock} onChange={e => setUnlock(e.target.checked)} />Remove the PIN</label>}
     {!unlock && <Field label={p.locked ? 'New PIN (optional)' : 'PIN (optional)'} name="pin" required={false} type="password" inputMode="numeric" pattern="[0-9]{4,8}" title="4 to 8 digits" autoComplete="off" maxLength="8" help="4 to 8 digits, asked when someone opens this profile." />}</Form>;
+}
+
+// ---------- Media folders ----------
+const KINDS = [['shows', 'Shows', 'tv', 'One folder per show works best, such as Shows / MobLand (2025) / Season 1.'], ['movies', 'Movies', 'film', 'One folder per movie, or loose files. A year in the name helps.']];
+function Browse({ kind, start, onPick, onClose }) {
+  const ref = useRef(), [d, setD] = useState(null), [err, setErr] = useState(null), name = kind === 'shows' ? 'shows' : 'movies';
+  const open = p => auth(`/folders/browse${p ? `?path=${encodeURIComponent(p)}` : ''}`).then(r => { setD(r); setErr(null); }).catch(e => { if (!d && p) open(); else setErr(e.message); });
+  useEffect(() => { ref.current.showModal(); open(start); }, []);
+  return <dialog class="sheet folders" ref={ref} onClose={onClose} onClick={e => e.target === ref.current && ref.current.close()}><div>
+    <header><h2>Where are your {name}?</h2><button type="button" class="ico" onClick={() => ref.current.close()} aria-label="Close"><Icon n="x" /></button></header>
+    <p class="path" aria-live="polite">{d?.path || 'All locations'}</p>{err && <p class="error" role="alert">{err}</p>}
+    <ul>{(d?.parent || d?.list) && <li><button type="button" onClick={() => open(d.parent)}><Icon n="up" />Up one folder</button></li>}{d?.dirs.map(x => <li key={x.path}><button type="button" onClick={() => open(x.path)}><Icon n="folder" />{x.name}</button></li>)}</ul>
+    {d?.path && !d.dirs.length && <p class="quiet">{d.videos ? `${d.videos} ${d.videos === 1 ? 'video' : 'videos'} in this folder.` : 'This folder is empty.'}</p>}
+    <div class="acts"><button type="button" class="btn main" disabled={!d?.path} onClick={() => { onPick(d.path); ref.current.close(); }}>Use this folder</button></div></div></dialog>;
+}
+function FolderLists({ value, onChange }) {
+  const [pick, setPick] = useState(null);
+  return <>{KINDS.map(([k, title, icon, help]) => <div class="where" key={k}><h3>{title}</h3><p class="sub">{help}</p><ul>{value[k].map(f => <li key={f.path}><Icon n={icon} /><span><b>{f.path}</b>{!f.ok && <small class="error">Cannot be read right now</small>}</span><button type="button" class="ico" onClick={() => onChange({ ...value, [k]: value[k].filter(x => x !== f) })} aria-label={`Remove ${f.path}`}><Icon n="x" /></button></li>)}</ul><button type="button" class="btn small" onClick={() => setPick(k)}><Icon n="plus" s={18} />Add a folder</button></div>)}
+    {pick && <Browse kind={pick} start={value[pick].at(-1)?.path.replace(/\/[^/]+$/, '')} onClose={() => setPick(null)} onPick={p => onChange({ ...value, [pick]: value[pick].some(x => x.path === p) ? value[pick] : [...value[pick], { path: p, ok: true }] })} />}</>;
+}
+const saveFolders = v => sure(() => auth('/folders', 'PUT', { shows: v.shows.map(x => x.path), movies: v.movies.map(x => x.path) }));
+function FirstFolders() {
+  const [v, setV] = useState(null), [err, setErr] = useState(null); useEffect(() => { auth('/folders').then(setV).catch(e => setErr(e.message)); }, []);
+  if (!v) return err ? <p class="error" role="alert">{err}</p> : <p class="quiet">Looking at your folders</p>;
+  const n = v.shows.length + v.movies.length;
+  return <Form title="Where are your files?" text="Afterglow only reads these folders and never changes your files. You can adjust this later in Settings." action={n ? 'Start' : 'Continue without folders'} busyText="Saving" onDo={async () => { await saveFolders(v); enter(); }}><FolderLists value={v} onChange={setV} /></Form>;
+}
+function FolderSettings({ onSaved }) {
+  const [v, setV] = useState(null), [was, setWas] = useState(''), key = x => JSON.stringify([x.shows.map(f => f.path), x.movies.map(f => f.path)]), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
+  const load = () => auth('/folders').then(x => { setV(x); setWas(key(x)); }).catch(e => setErr(e.message)); useEffect(() => { load(); }, []);
+  const save = async () => { setBusy(true); setErr(null); try { const r = await saveFolders(v); toast('Folders saved'); await load(); onSaved(r.scan); } catch (e) { setErr(e.message); } setBusy(false); };
+  return <div class="drawer wide">{v && <FolderLists value={v} onChange={setV} />}{err && <p class="error" role="alert">{err}</p>}{v && key(v) !== was && <><p class="sub">Titles in a folder you remove leave the library. Your files and what you watched are kept.</p><span class="acts"><button class="btn main small" disabled={busy} onClick={save}>{busy ? 'Saving' : 'Save folders'}</button><button class="btn small" onClick={load}>Undo changes</button></span></>}</div>;
+}
+// While the first scan runs, the home page fills up by itself.
+export function Filling() {
+  const s = own.state.scan; useEffect(() => { const t = setInterval(() => auth('').then(() => dispatchEvent(new Event('afterglow:seen'))).catch(() => {}), 2000); return () => clearInterval(t); }, []);
+  return <div class="page"><div class="notice panel"><h1>Filling your library</h1><p role="status">{s.total ? `${s.done} of ${s.total} files looked at. Descriptions and artwork follow right after.` : 'Looking through your folders.'}</p></div></div>;
 }
 
 // Sensitive changes ask for the password again when the last time was a while ago.
@@ -90,6 +128,8 @@ export function AccountSettings() {
     <Row title="Invite someone" help="They get an account of their own. A link works once and expires after 7 days."><button class="btn small" onClick={makeInvite}>Create link</button></Row>
     {invite && <div class="drawer"><label class="field"><span>Invitation link</span><input readOnly value={invite} onFocus={e => e.target.select()} /></label>{navigator.clipboard && <button class="btn small" onClick={() => navigator.clipboard.writeText(invite).then(() => toast('Link copied'))}>Copy link</button>}</div>}</section>}
   {owner && <section class="panel"><h2>Library</h2>
+    <Row title="Folders" help="Where your shows and movies are. Afterglow only reads them."><button class="btn small" aria-expanded={open === 'dirs'} onClick={() => setOpen(open === 'dirs' ? null : 'dirs')}>Change folders</button></Row>
+    {open === 'dirs' && <FolderSettings onSaved={setScan} />}
     <Row title="Files" help={scan?.running ? `Looking at files: ${scan.done} of ${scan.total}` : scan?.error ? scan.error : `Checked every 15 minutes. Last time: ${when(scan?.at)}`}><button class="btn small" disabled={scan?.running} onClick={() => auth('/scan', 'POST', {}).then(setScan).catch(e => toast(e.message))}>Scan now</button></Row>
     <Row title="Watch history from Jellyfin" help={got ? `Copied to ${session.user.name}: ${got.watched} watched, ${got.begun} in progress, ${got.listed} in the list.${got.missing ? ` ${got.missing} are not in this library.` : ''}` : `Copies what you watched there to ${session.user.name}. Nothing changes in Jellyfin.`}><button class="btn small" aria-expanded={open === 'jf'} onClick={() => setOpen(open === 'jf' ? null : 'jf')}>Copy history</button></Row>
     {open === 'jf' && <div class="drawer"><Form title="Your Jellyfin account" text="Your password is used once and not kept." action="Copy history" busyText="Copying" onDo={async f => { setGot(await auth('/import', 'POST', f)); setOpen(null); dispatchEvent(new Event('afterglow:seen')); }}><Field label="Address" name="url" type="url" defaultValue={`http://${location.hostname}:8096`} /><Field label="Name" name="name" autoComplete="off" autoCapitalize="none" /><Field label="Password" name="password" type="password" autoComplete="off" required={false} /></Form></div>}</section>}</>;

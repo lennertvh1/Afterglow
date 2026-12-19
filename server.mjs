@@ -28,7 +28,7 @@ await maze.load();
 const activity = new Activity(await new JsonFile(path.join(DATA, 'activity.json'), { list: [] }).load(), (u, id) => OWN ? own.call(u.id, 'GET', `/Items/${id}`, new URLSearchParams()) : jf(u.token, `/Items/${encodeURIComponent(id)}?userId=${u.id}`));
 const dirs = (v, d) => (v || d).split(':').map(x => x.trim()).filter(Boolean);
 const own = OWN && new Own({
-  data: DATA, maze, roots: { shows: dirs(process.env.SHOWS_DIR, '/media/shows'), movies: dirs(process.env.MOVIES_DIR, '/media/movies') }, tmdb: process.env.TMDB_API_KEY || null,
+  data: DATA, maze, folders: { roots: dirs(process.env.MEDIA_ROOT, '/media'), first: { shows: dirs(process.env.SHOWS_DIR, '/media/shows'), movies: dirs(process.env.MOVIES_DIR, '/media/movies') }, preset: !!(process.env.SHOWS_DIR || process.env.MOVIES_DIR) }, tmdb: process.env.TMDB_API_KEY || null,
   publicUrl: process.env.PUBLIC_URL || null, trustProxy: process.env.TRUST_PROXY === '1', deviceName: browserName, activity: () => activity,
   onProfileGone: id => { delete follows.data[id]; delete settings.data[id]; follows.save(); settings.save(); activity.clear(id); },
 });

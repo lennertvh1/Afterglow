@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,7 @@ const media = h => ({ duration: 3000, container: 'mp4', bitrate: 1, streams: [{ 
 async function rig(files) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ag-')), shows = path.join(dir, 'shows'), movies = path.join(dir, 'movies'); await mkdir(shows); await mkdir(movies);
   const put = async f => { await mkdir(path.dirname(path.join(dir, f)), { recursive: true }); await writeFile(path.join(dir, f), 'video data 0123456789'); }; for (const f of files || []) await put(f);
-  let code; const own = new Own({ data: dir, roots: { shows: [shows], movies: [movies] }, maze, deviceName: () => 'Test', activity: () => null, log: s => { code ??= /code: ([\d ]+)/.exec(s)?.[1]; }, probeFile: async f => media(/2160/.test(f) ? 2160 : 1080), publicUrl: 'https://tv.example' });
+  let code; const own = new Own({ data: dir, folders: { roots: [dir], first: { shows: [shows], movies: [movies] }, preset: true }, maze, deviceName: () => 'Test', activity: () => null, log: s => { code ??= /code: ([\d ]+)/.exec(s)?.[1]; }, probeFile: async f => media(/2160/.test(f) ? 2160 : 1080), publicUrl: 'https://tv.example' });
   const srv = http.createServer(async (q, r) => { const u = new URL(q.url, 'http://x'); try { await (u.pathname.startsWith('/jf/') ? own.http(q, r, u) : own.authApi(q, r, u)); } catch (e) { r.writeHead(e.status || 500).end(JSON.stringify({ error: e.message, pin: e.pin, confirm: e.confirm })); if (!e.status) console.error(e); } });
   await new Promise(ok => srv.listen(0, '127.0.0.1', ok)); const base = `http://127.0.0.1:${srv.address().port}`;
   const client = () => { let jar = ''; const f = async (m, p, b, h = {}) => { const r = await fetch(base + p, { method: m, headers: { ...(jar && { cookie: jar }), ...(b && { 'content-type': 'application/json' }), ...h }, body: b && JSON.stringify(b) }), c = r.headers.get('set-cookie'); if (c) { f.raw = c; jar = c.split(';')[0]; } const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, j, h: r.headers }; }; return f; };
@@ -74,6 +74,25 @@ test('a dash in a folder name does not hide the show', async () => {
   const t = await rig(['shows/Mob - Land (2025)/Season 1/Mob - Land - S01E01.mp4']);
   t.own.lib.maze = { get: async u => u.startsWith('/search') ? (u.includes('-') ? [] : [{ show: show(2, 'Mob: Land', 2025) }]) : /images/.test(u) ? [] : show(2, 'Mob: Land', 2025) };
   try { await t.own.lib.scan(); assert.equal([...t.own.lib.items.values()].find(i => i.type === 'Series').name, 'Mob: Land'); } finally { await t.end(); }
+});
+
+test('media folders can be chosen and changed, but nothing outside the media root', async () => {
+  const t = await rig(['shows/A (2025)/Season 1/A - S01E01.mp4', 'tv/more/B (2020)/Season 2/B - S02E01.mp4', 'movies/Film (2019).mp4']), a = t.client(), m = t.client(), at = p => path.join(t.dir, p), types = () => [...t.own.lib.items.values()].filter(i => i.path).map(i => path.basename(i.path)).sort();
+  try {
+    assert.equal((await m('GET', '/api/auth/folders')).s, 401); const made = await a('POST', '/api/auth/setup', { code: t.code(), name: 'Anna', password: PW }); assert.equal(made.j.choose, true);
+    const put = b => a('PUT', '/api/auth/folders', b), list = async p => (await a('GET', `/api/auth/folders/browse?path=${encodeURIComponent(p)}`));
+    assert.deepEqual((await list(at('tv'))).j.dirs.map(d => d.name), ['more']); assert.equal((await list('/etc')).s, 403); assert.equal((await list(at('shows/../../../etc'))).s, 403);
+    await symlink('/etc', at('tv/link')); assert.equal((await list(at('tv/link'))).s, 403); assert.deepEqual((await list(at('tv'))).j.dirs.map(d => d.name), ['more']);
+    assert.equal((await put({ shows: ['/etc'], movies: [] })).s, 403); assert.equal((await put({ shows: [at('nope')], movies: [] })).s, 404); assert.match((await put({ shows: [at('tv')], movies: [at('tv/more')] })).j.error, /overlap/); assert.equal((await put({ shows: 'x', movies: [] })).s, 400);
+    const r = await put({ shows: [at('shows'), at('tv')], movies: [at('movies')] }); assert.equal(r.s, 200); assert.equal(r.j.choose, false); await t.own.lib.scan(true); assert.deepEqual(types(), ['A - S01E01.mp4', 'B - S02E01.mp4', 'Film (2019).mp4']);
+    const b = [...t.own.lib.items.values()].find(i => i.type === 'Episode' && i.season === 2); await a('POST', `/jf/UserPlayedItems/${b.id}`);
+    // Taking a folder out removes its titles; putting it back, also one level deeper, restores what was watched.
+    await put({ shows: [at('shows')], movies: [at('movies')] }); await t.own.lib.scan(true); assert.deepEqual(types(), ['A - S01E01.mp4', 'Film (2019).mp4']);
+    await put({ shows: [at('shows'), at('tv/more')], movies: [at('movies')] }); await t.own.lib.scan(true); assert.equal(t.own.call(made.j.profile.id, 'GET', `/Items/${b.id}`, new URLSearchParams()).UserData.Played, true);
+    // Members cannot look at folders, and an old sign-in has to be confirmed.
+    const { code } = (await a('POST', '/api/auth/invites', {})).j; await m('POST', '/api/auth/join', { code, name: 'Bob', password: PW }); for (const x of [await m('GET', '/api/auth/folders'), await m('GET', '/api/auth/folders/browse'), await m('PUT', '/api/auth/folders', { shows: [], movies: [] })]) assert.equal(x.s, 403); assert.equal((await m('GET', '/api/auth')).j.choose, false);
+    t.own.db.run('UPDATE sessions SET proof=0'); assert.equal((await put({ shows: [], movies: [] })).j.confirm, true);
+  } finally { await t.end(); }
 });
 
 test('library, progress per profile and protection against an empty drive', async () => {

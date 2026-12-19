@@ -8,6 +8,7 @@ import path from 'node:path';
 import { openDb } from './db.mjs';
 import { Auth, Refused } from './auth.mjs';
 import { Library, idOf } from './library.mjs';
+import { Folders } from './folders.mjs';
 
 const T = 1e7, HEX = /^[0-9a-f]{32}$/, MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' };
 const tag = s => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -19,10 +20,10 @@ async function body(req, max = 262144) {
 }
 
 export class Own {
-  constructor({ data, roots, maze, tmdb, publicUrl, trustProxy, deviceName, activity, onProfileGone, log, probeFile, fetchFn = fetch }) {
+  constructor({ data, folders, maze, tmdb, publicUrl, trustProxy, deviceName, activity, onProfileGone, log, probeFile, fetchFn = fetch }) {
     this.db = openDb(path.join(data, 'afterglow.db')); this.art = path.join(data, 'artwork'); this.deviceName = deviceName; this.activity = activity; this.onProfileGone = onProfileGone || (() => {}); this.fetchFn = fetchFn; this.trustProxy = trustProxy;
     this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map();
-    this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.lib = new Library(this.db, { maze, roots, tmdb, log, probeFile });
+    this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb, log, probeFile });
   }
   start() { this.lib.scan(); this.timer = setInterval(() => this.lib.scan(), 15 * 60e3); this.timer.unref(); }
 
@@ -38,7 +39,7 @@ export class Own {
   // A signed-in profile, in the shape the rest of the server uses.
   who(req) { const ctx = this.ctx(req); this.sameSite(req, ctx); const s = this.session(req, ctx); if (!s) throw new Refused(401, 'Sign in first.'); if (!s.profile) throw new Refused(409, 'Choose a profile first.'); return { id: s.profile.id, name: s.profile.name, admin: s.account.role === 'owner', token: this.auth.ticket(s.profile.id) }; }
 
-  state(s, ctx) { return { mode: 'own', setup: this.auth.needsSetup, passkeys: ctx.secure, account: s?.account || null, profile: s?.profile || null, profiles: s ? this.auth.profiles(s.account.id) : [], scan: s ? this.lib.state : null }; }
+  state(s, ctx) { return { mode: 'own', setup: this.auth.needsSetup, passkeys: ctx.secure, account: s?.account || null, profile: s?.profile || null, choose: s?.account.role === 'owner' && !this.folders.chosen, profiles: s ? this.auth.profiles(s.account.id) : [], scan: s ? this.lib.state : null }; }
   async authApi(req, res, url) {
     const p = url.pathname.slice('/api/auth'.length), m = req.method, ctx = this.ctx(req), A = this.auth; this.sameSite(req, ctx);
     const enter = r => { this.activity()?.add({ id: r.session.profile?.id || null, name: r.session.account.name }, 'signin', { device: ctx.device, ip: ctx.ip }); return json(res, 200, this.state(r.session, ctx), { 'set-cookie': this.cookie(ctx, r.token) }); };
@@ -67,6 +68,9 @@ export class Own {
     if (p === '/invites' && m === 'POST') return json(res, 200, A.invite(s));
     if ((k = p.match(/^\/members\/([0-9a-f]{32})$/)) && m === 'DELETE') { for (const id of A.removeMember(s, k[1])) this.onProfileGone(id); return json(res, 200, { ok: true }); }
     if (p === '/scan' && m === 'POST') { A.owner(s); this.lib.scan(); return json(res, 200, this.lib.state); }
+    if (p === '/folders' && m === 'GET') { A.owner(s); return json(res, 200, await this.folders.view()); }
+    if (p === '/folders/browse' && m === 'GET') { A.owner(s); return json(res, 200, await this.folders.browse(url.searchParams.get('path'))); }
+    if (p === '/folders' && m === 'PUT') { A.owner(s); A.fresh(s); this.lib.roots = await this.folders.save(await body(req)); this.lib.scan(true); return again(); }
     if (p === '/import' && m === 'POST') { A.owner(s); if (!s.profile) throw new Refused(409, 'Choose a profile first.'); return json(res, 200, await this.importFrom(await body(req), s.profile.id)); }
     throw new Refused(404, 'Not found.');
   }
