@@ -1,6 +1,6 @@
 {
   "name": "afterglow",
-  "version": "2.0.0-beta.4",
+  "version": "2.0.0-beta.5",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -16,6 +16,7 @@
     "@simplewebauthn/server": "^14.2.1",
     "esbuild": "^0.25.0",
     "hls.js": "^1.6.0",
-    "preact": "^10.26.0"
+    "preact": "^10.26.0",
+    "qrcode-generator": "^2.0.4"
   }
 }

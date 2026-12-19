@@ -82,6 +82,18 @@ test('guessing the setup code is slowed down, also when mixing both ways in', as
   } finally { await t.end(); }
 });
 
+test('a TV signs in with a code that someone approves', async () => {
+  const t = await rig(), a = t.client(), box = t.client(), x = t.client();
+  try {
+    await a('POST', '/api/auth/setup', { code: t.code(), name: 'Anna', password: PW }); const p = (await box('POST', '/api/auth/tv/start', {})).j; assert.match(p.code, /^\d{6}$/);
+    assert.deepEqual((await box('POST', '/api/auth/tv/poll', { token: p.token })).j, { waiting: true }); assert.equal((await x('POST', '/api/auth/tv/poll', { token: p.code })).s, 410);
+    assert.equal((await x('POST', '/api/auth/tv/approve', { code: p.code })).s, 401); assert.equal((await a('POST', '/api/auth/tv/look', { code: p.code === '111111' ? '222222' : '111111' })).s, 404); assert.equal((await a('POST', '/api/auth/tv/look', { code: p.code })).j.device, 'Test');
+    t.own.db.run('UPDATE sessions SET proof=0'); assert.equal((await a('POST', '/api/auth/tv/approve', { code: p.code })).j.confirm, true); await a('POST', '/api/auth/confirm', { password: PW }); assert.equal((await a('POST', '/api/auth/tv/approve', { code: p.code })).s, 200);
+    const r = await box('POST', '/api/auth/tv/poll', { token: p.token }); assert.equal(r.j.account.name, 'Anna'); assert.match(box.raw, /HttpOnly/); assert.equal((await box('GET', '/jf/Items')).s, 200); assert.equal((await x('POST', '/api/auth/tv/poll', { token: p.token })).s, 410); assert.equal((await a('POST', '/api/auth/tv/approve', { code: p.code })).s, 404);
+    const late = (await box('POST', '/api/auth/tv/start', {})).j; for (const q of t.own.auth.pairs.values()) q.until = 1; assert.equal((await box('POST', '/api/auth/tv/poll', { token: late.token })).s, 410);
+  } finally { await t.end(); }
+});
+
 test('a dash in a folder name does not hide the show', async () => {
   const t = await rig(['shows/Mob - Land (2025)/Season 1/Mob - Land - S01E01.mp4']);
   t.own.lib.maze = { get: async u => u.startsWith('/search') ? (u.includes('-') ? [] : [{ show: show(2, 'Mob: Land', 2025) }]) : /images/.test(u) ? [] : show(2, 'Mob: Land', 2025) };

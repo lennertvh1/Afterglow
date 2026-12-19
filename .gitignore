@@ -2,3 +2,5 @@ node_modules/
 dist/
 data/
 webauthn.bundle.mjs
+tv-app/**/build/
+tv-app/.gradle/

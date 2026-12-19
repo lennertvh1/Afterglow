@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import './style.css';
+import { isTv, startTv, tv } from './tv.js';
 import { auth, boot, logout, own, session } from './api.js';
 import { ConfirmDialog, Gate } from './account.jsx';
 import { CastBar, CastButton, aimedAt, castTo } from './cast.jsx';
@@ -13,20 +14,20 @@ const NAV = [['/', 'Home', 'home'], ['/movies', 'Movies', 'film'], ['/shows', 'S
 function Shell({ path, children }) {
   return <><a class="skip" href="#content">Skip to content</a><header class="bar-top"><A class="brand" href="/"><Mark s={26} /><span>Afterglow</span></A>
     <nav aria-label="Main menu">{NAV.map(([h, t, i]) => <A key={h} href={h} aria-current={path === h ? 'page' : undefined}><Icon n={i} /><span>{t}</span></A>)}</nav>
-    <CastButton /><A class="ico find" href="/search" aria-label="Search"><Icon n="search" /></A><button class="me" aria-haspopup="menu" aria-label={`Account: ${session.user.name}`} onClick={e => menuAt(e.currentTarget, () => ({ title: session.user.name, items: [{ icon: 'clock', label: 'Activity', run: () => go('/activity') }, { icon: 'gear', label: 'Settings', run: () => go('/settings') }, { icon: 'users', label: own.state ? 'Switch profile' : 'Switch user', run: () => go('/who') }, '-', { icon: 'x', label: 'Sign out', run: () => own.state ? auth('/signout', 'POST', {}).then(() => go('/', true)) : logout() }] }))}><Face u={session.user} /></button></header><main id="content" tabIndex={-1}>{children}</main><CastBar /></>;
+    {!isTv && <CastButton />}<A class="ico find" href="/search" aria-label="Search"><Icon n="search" /></A><button class="me" aria-haspopup="menu" aria-label={`Account: ${session.user.name}`} onClick={e => menuAt(e.currentTarget, () => ({ title: session.user.name, items: [{ icon: 'clock', label: 'Activity', run: () => go('/activity') }, { icon: 'gear', label: 'Settings', run: () => go('/settings') }, { icon: 'users', label: own.state ? 'Switch profile' : 'Switch user', run: () => go('/who') }, isTv && { icon: 'tv', label: 'Other server', run: tv.server }, '-', { icon: 'x', label: 'Sign out', run: () => own.state ? auth('/signout', 'POST', {}).then(() => go('/', true)) : logout() }] }))}><Face u={session.user} /></button></header><main id="content" tabIndex={-1}>{children}</main><CastBar /></>;
 }
 function Watch({ id }) {
   const [P, setP] = useState(null), [err, setErr] = useState(false);
   // Connected to a TV: pressing play sends the title there.
   const [tv] = useState(aimedAt);
   useEffect(() => { if (tv) castTo(tv, id, new URLSearchParams(location.search).has('restart') ? { at: 0 } : undefined).finally(() => back('/')); }, []);
-  useEffect(() => { if (!tv) import('./player.jsx').then(m => setP(() => m.Player)).catch(() => setErr(true)); }, []);
+  useEffect(() => { if (!tv) (isTv ? import('./player-tv.jsx').then(m => m.TvPlayer) : import('./player.jsx').then(m => m.Player)).then(p => setP(() => p)).catch(() => setErr(true)); }, []);
   return err ? <div class="notice"><p>The player could not load. Refresh the page.</p></div> : P ? <P key={id} id={id} /> : <Loading />;
 }
 function App() {
   const path = useLocation(), [, tick] = useState(0);
   useEffect(() => session.subscribe(() => tick(n => n + 1)), []);
-  if (own.state && (!session.user || own.state.choose || path === '/who' || path === '/join')) return <Gate path={path} />;
+  if (own.state && (!session.user || own.state.choose || path === '/who' || path === '/join' || path === '/link')) return <Gate path={path} />;
   if (!session.user) return <Door />;
   if (path === '/who') return <Door switching />;
   const [, a, b] = path.split('/');
@@ -34,5 +35,6 @@ function App() {
   const page = path === '/' ? <Home /> : a === 'movies' ? <Library type="Movie" title="Movies" /> : a === 'shows' ? <Library type="Series" title="Shows" /> : a === 'list' ? <Library type="Movie,Series" title="My list" fav /> : a === 'calendar' ? <Calendar /> : a === 'search' ? <Search /> : a === 'settings' ? <Settings /> : a === 'activity' ? <ActivityLog /> : a === 'title' && b ? <Detail id={b} /> : a === 'person' && b ? <Library type="Movie,Series" title="Person" person={b} /> : <div class="notice page"><h1>This page does not exist</h1><A class="btn main" href="/">Go home</A></div>;
   return <Shell path={path}><div key={`${session.user.id}${path}`}>{page}</div></Shell>;
 }
+startTv();
 const start = () => boot().then(() => render(<><Ambient /><App /><ConfirmDialog /><ContextMenu /><Toasts /></>, root), () => { render(<div class="notice"><p>The server is not responding. Trying again.</p></div>, root); setTimeout(start, 3000); }), root = document.getElementById('app');
 start();

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { auth, own, session } from './api.js';
 import { Icon, Mark, go, hm, dayLong, menuAt, toast } from './lib.jsx';
 import { Face } from './pages.jsx';
+import { isTv, tv } from './tv.js';
 
 const HUES = [25, 55, 95, 150, 195, 250, 300, 345];
 const Field = ({ label, help, ...p }) => <label class="field"><span>{label}</span><input required {...p} />{help && <small>{help}</small>}</label>;
@@ -23,22 +24,44 @@ async function withPasskey() {
 }
 
 // One box per digit. Underneath is a single normal field, so pasting, backspace and screen readers just work.
-const LEN = 8;
-function CodeBoxes({ onRight }) {
+function CodeBoxes({ onRight, len: LEN = 8, label = 'Setup code', check: ask = code => auth('/setup/check', 'POST', { code }) }) {
   const ref = useRef(), [v, setV] = useState(''), [state, setState] = useState('idle'), [err, setErr] = useState(null), [wait, setWait] = useState(0), [focus, setFocus] = useState(false);
   useEffect(() => { if (state === 'idle' && !wait) ref.current.focus(); }, [state, wait]);
   useEffect(() => { if (!wait) return; const t = setTimeout(() => { setWait(wait - 1); if (wait === 1) setErr(null); }, 1000); return () => clearTimeout(t); }, [wait]);
   const check = async code => {
     setState('busy'); setErr(null);
-    try { await auth('/setup/check', 'POST', { code }); setState('right'); setTimeout(() => onRight(code), 650); }
+    try { const r = await ask(code); setState('right'); setTimeout(() => onRight(code, r), 650); }
     catch (e) { setState('wrong'); setErr(e.message); setTimeout(() => { setV(''); setState('idle'); setWait(e.wait || 0); }, 600); }
   };
   const input = e => { const d = e.currentTarget.value.replace(/\D/g, '').slice(0, LEN); e.currentTarget.value = d; setV(d); if (d) setErr(null); if (d.length === LEN) check(d); };
   const end = e => { const n = e.currentTarget.value.length; if (e.currentTarget.selectionStart !== n) e.currentTarget.setSelectionRange(n, n); }, off = state !== 'idle' || wait > 0;
-  return <><div class="code" data-state={state} data-off={wait > 0}>
-    <input ref={ref} value={v} onInput={input} onSelect={end} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} readOnly={state !== 'idle'} disabled={wait > 0} inputMode="numeric" autoComplete="off" spellcheck={false} aria-label={`Setup code, ${LEN} digits`} aria-invalid={state === 'wrong'} aria-describedby="code-status" />
+  return <><div class="code" data-len={LEN} data-state={state} data-off={wait > 0}>
+    <input ref={ref} value={v} onInput={input} onSelect={end} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} readOnly={state !== 'idle'} disabled={wait > 0} inputMode="numeric" autoComplete="off" spellcheck={false} aria-label={`${label}, ${LEN} digits`} aria-invalid={state === 'wrong'} aria-describedby="code-status" />
     <div aria-hidden="true">{[...Array(LEN)].map((_, n) => <i key={n} data-on={focus && !off && n === v.length} data-full={n < v.length}>{v[n]}</i>)}</div></div>
     <p id="code-status" class={err && !wait ? 'error' : 'quiet'} role="status">{state === 'busy' ? 'Checking' : state === 'right' ? 'That’s the one' : wait ? `Too many attempts. Try again in ${wait < 90 ? `${wait} ${wait === 1 ? 'second' : 'seconds'}` : `${Math.ceil(wait / 60)} minutes`}.` : err || 'It is checked when you enter the last digit.'}</p></>;
+}
+// On a TV: a code and a QR code instead of typing a password with the remote.
+function TvSignIn({ onType }) {
+  const [c, setC] = useState(null), [qr, setQr] = useState(null), [err, setErr] = useState(null), [round, setRound] = useState(0), here = `${location.host}/link`;
+  useEffect(() => {
+    let on = true, t; const again = ms => { t = setTimeout(() => on && setRound(n => n + 1), ms); };
+    auth('/tv/start', 'POST', {}).then(x => {
+      if (!on) return; setC(x.code); setErr(null); import('qrcode-generator').then(m => { const q = (m.default?.default || m.default || m)(0, 'M'); q.addData(`${location.origin}/link#${x.code}`); q.make(); if (on) setQr(q.createSvgTag({ cellSize: 4, margin: 3, scalable: true })); });
+      const poll = async () => { try { const r = await auth('/tv/poll', 'POST', { token: x.token }); if (!on) return; if (!r.waiting) return enter(); t = setTimeout(poll, 2000); } catch (e) { if (!on) return; e.status === 410 ? again(0) : (t = setTimeout(poll, 4000)); } }; t = setTimeout(poll, 2000);
+    }).catch(e => { if (on) { setErr(e.message); again(6000); } });
+    return () => { on = false; clearTimeout(t); };
+  }, [round]);
+  return <div class="pairing"><div><h1>Sign in with your phone</h1><ol><li>Scan the code, or open <b>{here}</b> on your phone or computer.</li><li>Check that it shows these digits, and approve this TV.</li></ol>
+    <p class="digits" aria-label={c ? `Code ${c.split('').join(' ')}` : 'Loading'}>{(c || '      ').split('').map((x, n) => <i key={n}>{x}</i>)}</p>{err && <p class="error" role="alert">{err}</p>}
+    <div class="acts"><button class="btn" onClick={onType}>Type a password instead</button><button class="btn" onClick={() => tv.server()}>Other server</button></div></div><div class="qr" aria-hidden="true" dangerouslySetInnerHTML={{ __html: qr || '' }} /></div>;
+}
+// On the phone: approve the TV that shows this code.
+function LinkTv() {
+  const [code, setCode] = useState(null), [d, setD] = useState(null), [done, setDone] = useState(false), [err, setErr] = useState(null), from = location.hash.replace(/\D/g, '').slice(0, 6), look = c => auth('/tv/look', 'POST', { code: c });
+  useEffect(() => { if (from.length === 6) look(from).then(x => { setD(x); setCode(from); }).catch(e => setErr(e.message)); }, []);
+  if (done) return <div class="first"><h1>Your TV is signed in</h1><p class="quiet">Choose a profile on the TV and start watching.</p><div class="acts"><button class="btn main" onClick={enter}>Done</button></div></div>;
+  if (code && d) return <Form title="Sign in this TV?" text="Only approve it when your own TV shows this code right now. It gets access to your account." action="Approve" busyText="Approving" onDo={async () => { await sure(() => auth('/tv/approve', 'POST', { code })); setDone(true); }} extra={<button type="button" class="btn" onClick={enter}>Cancel</button>}><p class="digits">{code.split('').map((x, n) => <i key={n}>{x}</i>)}</p><p>{d.device}, {d.ip}</p></Form>;
+  return <div class="first"><h1>Sign in a TV</h1><p class="quiet">Enter the 6 digits your TV shows.</p>{err && <p class="error" role="alert">{err}</p>}<CodeBoxes len={6} label="TV code" check={look} onRight={(c, x) => { setD(x); setCode(c); }} /></div>;
 }
 function Setup() {
   const [code, setCode] = useState(null);
@@ -48,16 +71,18 @@ function Setup() {
 }
 
 export function Gate({ path }) {
-  const s = own.state, code = path === '/join' ? location.hash.slice(1) : ''; const [err, setErr] = useState(null);
+  const s = own.state, code = path === '/join' ? location.hash.slice(1) : '', link = path === '/link' && s.account, [typing, setTyping] = useState(false); const [err, setErr] = useState(null);
   useEffect(() => { document.title = s.account ? 'Who’s watching? | Afterglow' : 'Afterglow'; }, [s.account]);
   const inner = s.setup ? <Setup />
     : code ? <Form title="Join Afterglow" text="You have been invited. Choose a name and a password for your own account." action="Create account" busyText="Creating account" onDo={async f => { same(f); await auth('/join', 'POST', { ...f, code }); enter(); }}>
       <Field label="Name" name="name" autoComplete="username" autoCapitalize="none" maxLength="32" autoFocus /><NewPassword /></Form>
-    : !s.account ? <Form title="Sign in" action="Sign in" busyText="Signing in" onDo={async f => { await auth('/signin', 'POST', f); enter(); }} extra={s.passkeys && window.PublicKeyCredential && <button type="button" class="btn" onClick={() => withPasskey().catch(e => setErr(e.message))}><Icon n="key" />Use a passkey</button>}>
+    : link ? <LinkTv />
+    : !s.account && isTv && !typing ? <TvSignIn onType={() => setTyping(true)} />
+    : !s.account ? <Form title="Sign in" action="Sign in" busyText="Signing in" onDo={async f => { await auth('/signin', 'POST', f); if (path === '/link') return; enter(); }} extra={s.passkeys && window.PublicKeyCredential && <button type="button" class="btn" onClick={() => withPasskey().catch(e => setErr(e.message))}><Icon n="key" />Use a passkey</button>}>
       <Field label="Name" name="name" autoComplete="username" autoCapitalize="none" autoFocus /><Field label="Password" name="password" type="password" autoComplete="current-password" />{err && <p class="error" role="alert">{err}</p>}</Form>
     : s.choose && s.profile && path !== '/who' ? <FirstFolders />
     : <Profiles />;
-  return <main class="door"><div class="lobby panel" data-form={!s.account || !!code || (s.choose && !!s.profile && path !== '/who')}><Mark s={64} />{inner}</div></main>;
+  return <main class="door"><div class="lobby panel" data-form={!s.account || !!code || !!link || (s.choose && !!s.profile && path !== '/who')}><Mark s={64} />{inner}</div></main>;
 }
 
 function Profiles() {
@@ -146,7 +171,7 @@ export function AccountSettings() {
     {open === 'pw' && <div class="drawer"><Form title="New password" action="Save password" busyText="Saving" onDo={async f => { same(f); await sure(() => auth('/password', 'PUT', f)); toast('Password changed'); setOpen(null); load(); }}><NewPassword first="New password" /></Form></div>}
     <Row title="Passkeys" help={s.passkeys ? 'Sign in with your fingerprint, face or security key.' : 'Sign in with your fingerprint or face. Browsers only allow this when Afterglow has a secure https address.'}>{s.passkeys && window.PublicKeyCredential && <button class="btn small" onClick={() => act(addKey, 'Passkey added')}>Add a passkey</button>}</Row>
     {d?.passkeys.map(k => <Row key={k.id} title={k.name} help={`Last used: ${when(k.used)}`}><button class="btn small" onClick={() => act(() => auth(`/passkey/${k.id}`, 'DELETE'), 'Passkey removed')}>Remove</button></Row>)}</section>
-  <section class="panel"><h2>Signed-in devices</h2>{d?.devices.map(x => <Row key={x.id} title={x.device || 'Unknown device'} help={`${x.ip}, last used ${when(x.used)}`}>{x.current ? <span class="sub">This device</span> : <button class="btn small" onClick={() => act(() => auth(`/devices/${x.id}`, 'DELETE'), 'Signed out there')}>Sign out</button>}</Row>)}</section>
+  <section class="panel"><h2>Signed-in devices</h2>{!isTv && <Row title="TV app" help={`For Android TV and Google TV. Install it from ${location.host}/tv, then approve the code the TV shows.`}><button class="btn small" onClick={() => go('/link')}>Sign in a TV</button></Row>}{d?.devices.map(x => <Row key={x.id} title={x.device || 'Unknown device'} help={`${x.ip}, last used ${when(x.used)}`}>{x.current ? <span class="sub">This device</span> : <button class="btn small" onClick={() => act(() => auth(`/devices/${x.id}`, 'DELETE'), 'Signed out there')}>Sign out</button>}</Row>)}</section>
   {owner && <section class="panel"><h2>People</h2>
     {d?.members?.map(x => <Row key={x.id} title={x.name} help={`${x.role === 'owner' ? 'Owner' : 'Member'}, ${x.profiles} ${x.profiles === 1 ? 'profile' : 'profiles'}`}>{x.role !== 'owner' && <button class="btn small" onClick={e => menuAt(e.currentTarget, () => ({ title: `Everything of ${x.name} will be gone`, items: [{ icon: 'x', label: `Remove ${x.name}`, run: () => act(() => auth(`/members/${x.id}`, 'DELETE'), `${x.name} removed`) }] }))}>Remove</button>}</Row>)}
     <Row title="Invite someone" help="They get an account of their own. A link works once and expires after 7 days."><button class="btn small" onClick={makeInvite}>Create link</button></Row>

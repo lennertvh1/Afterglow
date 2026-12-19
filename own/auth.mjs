@@ -106,6 +106,18 @@ export class Auth {
   }
   dropProfile(s, id) { const p = this.mine(s, id); this.fresh(s); if (this.profiles(s.account.id).length < 2) throw new Refused(409, 'An account needs at least one profile.'); this.db.run('DELETE FROM profiles WHERE id=?', p.id); return p.id; }
 
+  // ---------- Signing in a TV: it shows a code, someone who is signed in approves it ----------
+  get pairs() { const t = this.now(), m = this.pairing ??= new Map(); for (const [k, p] of m) if (p.until < t) m.delete(k); return m; }
+  tvStart(ctx) {
+    this.guard(`ip:${ctx.ip}`); const m = this.pairs, mine = [...m].filter(([, p]) => p.ip === ctx.ip); if (mine.length > 5) m.delete(mine[0][0]); if (m.size > 200) throw new Refused(503, 'Too busy right now. Try again in a moment.');
+    let code; do code = String(crypto.randomInt(0, 1e6)).padStart(6, '0'); while ([...m.values()].some(p => p.code === code)); const token = secret(); m.set(sha(token), { code, ip: ctx.ip, device: ctx.device, until: this.now() + 6e5, account: null }); return { token, code, expires: 600 };
+  }
+  tvFind(s, code, ctx) { const k = [`tv:${s.account.id}`, `ip:${ctx.ip}`]; this.guard(...k); const c = String(code ?? '').replace(/\D/g, ''), hit = [...this.pairs.values()].find(p => p.code === c && !p.account); if (!hit) { this.miss(...k); throw new Refused(404, 'No TV is showing that code. Check the digits, or ask for a new code on the TV.'); } return hit; }
+  tvLook(s, code, ctx) { const p = this.tvFind(s, code, ctx); return { device: p.device, ip: p.ip }; }
+  tvApprove(s, code, ctx) { this.fresh(s); this.tvFind(s, code, ctx).account = s.account.id; }
+  // The code on screen gives no access: only the TV that asked for it knows the long key.
+  tvPoll(token, ctx) { const k = sha(String(token ?? '')), p = this.pairs.get(k); if (!p) throw new Refused(410, 'This code has expired.'); if (!p.account) return null; this.pairs.delete(k); if (!this.account(p.account)) throw new Refused(410, 'This code has expired.'); return this.open(p.account, ctx); }
+
   // ---------- Household ----------
   owner(s) { if (s.account.role !== 'owner') throw new Refused(403, 'Only the owner can do this.'); }
   invite(s) { this.owner(s); this.fresh(s); const code = secret(24), t = this.now(); this.db.run('DELETE FROM invites WHERE expires<?', t); this.db.run('INSERT INTO invites VALUES(?,?,?,?)', sha(code), s.account.id, t, t + 7 * DAY); return { code, expires: t + 7 * DAY }; }

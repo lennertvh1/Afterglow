@@ -22,6 +22,9 @@ export function Captions({ track, raised, look }) {
     const f = () => set([...(track.activeCues || [])].map(c => c.text).filter(Boolean)); f();
     track.addEventListener('cuechange', f); return () => track.removeEventListener('cuechange', f);
   }, [track]);
+  return <CaptionLines cues={cues} raised={raised} look={look} />;
+}
+export function CaptionLines({ cues, raised, look }) {
   return cues.length > 0 && <div class="caps" data-raised={raised} data-bg={look.subBg} style={captionStyle(look)}>{cues.map((c, n) => <p key={n}><span>{cueText(c)}</span></p>)}</div>;
 }
 

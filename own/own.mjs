@@ -56,7 +56,11 @@ export class Own {
     if (p === '/join' && m === 'POST') { const b = await body(req); return attempt(() => A.join(b, ctx)); }
     if (p === '/passkey/ask' && m === 'POST') return json(res, 200, await A.passkeyAsk(ctx));
     if (p === '/passkey/signin' && m === 'POST') { const b = await body(req); return attempt(() => A.passkeySignIn(b, ctx)); }
+    if (p === '/tv/start' && m === 'POST') { await body(req); return json(res, 200, A.tvStart(ctx)); }
+    if (p === '/tv/poll' && m === 'POST') { const r = A.tvPoll((await body(req)).token, ctx); return r ? enter(r) : json(res, 200, { waiting: true }); }
     if (!s) throw new Refused(401, 'Sign in first.');
+    if (p === '/tv/look' && m === 'POST') return json(res, 200, A.tvLook(s, (await body(req)).code, ctx));
+    if (p === '/tv/approve' && m === 'POST') { A.tvApprove(s, (await body(req)).code, ctx); return json(res, 200, { ok: true }); }
     if (p === '/signout' && m === 'POST') { A.close(s.hash); return json(res, 200, this.state(null, ctx), { 'set-cookie': this.cookie(ctx, '') }); }
     if (p === '/confirm' && m === 'POST') { await A.confirm(s, (await body(req)).password, ctx); return again(); }
     if (p === '/password' && m === 'PUT') { await A.changePassword(s, (await body(req)).password); return again(); }

@@ -22,6 +22,7 @@ The `next` image can run on its own, in one container: [`compose.standalone.yaml
 - Descriptions, cast and artwork for shows come from [TVmaze](https://www.tvmaze.com) (CC BY-SA), no key needed. Movies use TMDB when `TMDB_API_KEY` is set. This product uses the TMDB API but is not endorsed or certified by TMDB.
 - Playback: the picture is passed on untouched whenever your browser or TV can show it; only the sound is converted then. Otherwise an NVIDIA graphics card converts it, or the processor when there is none. HDR is turned into normal colours where needed.
 - Subtitles: inside the file or next to it, such as `Name.en.srt`.
+- TV app for Android TV and Google TV, in [`tv-app`](tv-app): open `your-server:8421/tv` with the Downloader app on the TV. The app finds the server and shows a code that you approve on your phone. It plays your files itself, with HDR and surround sound where the TV supports them.
 - Not there yet: thumbnails on the timeline and skipping intros.
 - Forgot the owner password? `docker exec -i afterglow-next node server.mjs reset-password <name>`, type the new password, then Ctrl+D.
 

@@ -173,7 +173,7 @@ async function readBody(req) {
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 async function api(req, res, url) {
   const p = url.pathname.slice(4), m = req.method;
-  if (p === '/health') return json(res, 200, { ok: true });
+  if (p === '/health') return json(res, 200, { ok: true, app: 'afterglow', tv: OWN ? 1 : 0 });
   if (OWN && (p === '/auth' || p.startsWith('/auth/'))) return own.authApi(req, res, url);
   if (p === '/auth') return json(res, 200, { mode: 'jellyfin' });
   const u = await whoami(req);
@@ -251,7 +251,10 @@ async function api(req, res, url) {
   throw new HttpError(404, 'Not found.');
 }
 
+// Short address to type on a TV: your-server:8421/tv
+const TV_APP = 'https://github.com/lennertvh1/Afterglow/releases/download/tv-beta/afterglow-tv.apk';
 async function serveStatic(req, res, url) {
+  if (OWN && /^\/tv\/?$/.test(url.pathname)) { res.writeHead(302, { location: TV_APP, 'cache-control': 'no-store' }); return res.end(); }
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Not allowed.');
   let rel; try { rel = decodeURIComponent(url.pathname); } catch { throw new HttpError(400, 'Invalid address.'); }
   let file = path.join(DIST, path.normalize(rel));

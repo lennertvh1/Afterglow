@@ -3,6 +3,7 @@
 const MAX = 5000, TICKS = 1e7;
 
 export function browserName(ua = '') {
+  const tv = /AfterglowTV\/[\d.]+ \(([\w .+-]{1,40})\)/.exec(ua); if (tv) return tv[1];
   const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? (/Mobile/.test(ua) ? 'Android phone' : 'Android') : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : '';
   const app = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\/|FxiOS/.test(ua) ? 'Firefox' : /Chrome\/|CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
   return app && os ? `${app} on ${os}` : app || os || 'Unknown device';

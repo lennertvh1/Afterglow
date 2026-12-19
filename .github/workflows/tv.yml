@@ -1,0 +1,74 @@
+name: TV app
+
+# Builds the Android TV app, tries it on an emulated TV and publishes the test version.
+on:
+  push:
+    branches: [next]
+    paths: ['tv-app/**', '.github/workflows/tv.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tv-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: 8.11.1
+
+      - name: Build the app
+        run: cd tv-app && gradle --no-daemon assembleRelease assembleDebug lintRelease
+
+      - name: Prepare the server
+        run: |
+          npm ci --no-audit --no-fund && npm run build
+          mkdir -p "$RUNNER_TEMP/ff" && curl -sSL https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-1/jellyfin-ffmpeg_8.1.3-1_portable_linux64-gpl.tar.xz | tar -xJ -C "$RUNNER_TEMP/ff"
+          echo "FFMPEG=$RUNNER_TEMP/ff/ffmpeg" >> "$GITHUB_ENV"; echo "FFPROBE=$RUNNER_TEMP/ff/ffprobe" >> "$GITHUB_ENV"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Try it on an emulated Android TV
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          APK: tv-app/app/build/outputs/apk/debug/app-debug.apk
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 3072M
+          cores: 3
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: node tv-app/e2e/run.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: e2e-out
+          if-no-files-found: ignore
+
+      - name: Publish the test version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp tv-app/app/build/outputs/apk/release/app-release.apk afterglow-tv.apk
+          gh release view tv-beta >/dev/null 2>&1 || gh release create tv-beta --prerelease --target "$GITHUB_SHA" --title "Afterglow TV (test version)" --notes "For Android TV and Google TV. Needs the test version of the server. On the TV, open your-server:8421/tv in the Downloader app."
+          gh release upload tv-beta afterglow-tv.apk --clobber
