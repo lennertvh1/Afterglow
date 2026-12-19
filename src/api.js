@@ -18,7 +18,12 @@ export const session = {
   drop(id) { accounts = accounts.filter(a => a.id !== id); write('afterglow.accounts', accounts); if (current?.id === id) this.use(null); else emit(); },
 };
 
-const auth = token => `MediaBrowser Client="Afterglow", Device="Browser", DeviceId="${deviceId}", Version="1.0.0"${token ? `, Token="${token}"` : ''}`;
+// Without Jellyfin the session is a cookie that scripts cannot read; this only knows who is signed in.
+export const own = { state: null, set(s) { const was = current?.id, p = s.profile; this.state = s; current = p ? { id: p.id, name: p.name, hue: p.hue, token: '', admin: s.account.role === 'owner' } : null; if (was !== current?.id) cache.clear(); emit(); } };
+export async function boot() { const r = await fetch('/api/auth'); if (!r.ok) throw new Error('The server is not responding.'); const s = await r.json(); if (s.mode === 'own') own.set(s); }
+export async function auth(p, method = 'GET', body) { const r = await request(`/api/auth${p}`, { method, body }); if (r?.mode) own.set(r); return r; }
+
+const header = token => `MediaBrowser Client="Afterglow", Device="Browser", DeviceId="${deviceId}", Version="1.0.0"${token ? `, Token="${token}"` : ''}`;
 const qs = o => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o || {})) if (v !== undefined && v !== null && v !== '') p.set(k, v); const s = p.toString(); return s ? `?${s}` : ''; };
 
 async function request(url, { method = 'GET', body, token = current?.token, app, keepalive } = {}) {
@@ -26,14 +31,15 @@ async function request(url, { method = 'GET', body, token = current?.token, app,
   try {
     r = await fetch(url, {
       method, keepalive,
-      headers: { ...(app ? { 'x-afterglow-token': token } : { authorization: auth(token) }), ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: { ...(own.state ? {} : app ? { 'x-afterglow-token': token } : { authorization: header(token) }), ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch { throw new Error('The server is not responding. Check your connection.'); }
+  if (own.state && (r.status === 401 || r.status === 409) && !url.startsWith('/api/auth')) { const s = await fetch('/api/auth').then(x => x.json()).catch(() => null); if (s && !s.profile) { own.set(s); throw new Error(s.account ? 'Choose a profile.' : 'Your session has expired. Sign in again.'); } }
   if (r.status === 401 && token && token === current?.token) { session.drop(current.id); throw new Error('Your session has expired. Sign in again.'); }
   if (!r.ok) {
-    const msg = (await r.json().catch(() => null))?.error;
-    throw Object.assign(new Error(msg || `The server returned an error (${r.status}).`), { status: r.status });
+    const x = await r.json().catch(() => null);
+    throw Object.assign(new Error(x?.error || `The server returned an error (${r.status}).`), { status: r.status, pin: x?.pin, confirm: x?.confirm });
   }
   if (r.status === 204) return null;
   const t = await r.text();

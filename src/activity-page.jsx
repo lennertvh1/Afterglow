@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api, session } from './api.js';
+import { api, own, session } from './api.js';
 import { A, Icon, Problem, cap, code, hm, iso, menuAt, relDay, toast } from './lib.jsx';
 import { Face, Loading, Pic } from './pages.jsx';
 
@@ -36,7 +36,7 @@ export function ActivityLog() {
   if (!d) return err ? <Problem error={err} retry={load} /> : <Loading />;
   const people = d.admin && !user, w = d.week, live = (show === '' || show === 'watching') && d.live, none = !d.entries.length && !live?.length;
   return <div class="page activity"><header class="head"><h1>Activity</h1>{d.admin && !server && d.people.length > 1 && <label class="pill push"><span>Person</span><select value={user} onChange={e => setUser(e.target.value)}><option value="">Everyone</option>{d.people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}</header>
-    <div class="genres" role="group" aria-label="Show">{[...FILTERS, ...(d.admin ? [['server', 'Jellyfin server']] : [])].map(([k, n]) => <button key={k} aria-pressed={show === k} onClick={() => setShow(k)}>{n}</button>)}</div>
+    <div class="genres" role="group" aria-label="Show">{[...FILTERS, ...(d.admin && !own.state ? [['server', 'Jellyfin server']] : [])].map(([k, n]) => <button key={k} aria-pressed={show === k} onClick={() => setShow(k)}>{n}</button>)}</div>
     {err && <p class="error" role="alert">{err.message}</p>}
     {server ? !log ? <Loading /> : <div class="log">{byDay(log.list).map(([k, l]) => <section key={k}><h2>{cap(relDay(k))}</h2><ul class="panel">{l.map(e => <li key={e.Id} class={/Error|Critical|Warn/.test(e.Severity) ? 'warn' : ''}><time dateTime={e.Date}>{hm(new Date(e.Date))}</time><span class="pict"><Icon n={/Playback/.test(e.Type) ? 'play' : /Auth|Session/.test(e.Type) ? 'key' : /Task|Plugin/.test(e.Type) ? 'gear' : 'info'} /></span><div class="what"><b title={e.Name}>{e.Name}</b><span>{e.ShortOverview || ''}</span></div><span /></li>)}</ul></section>)}</div> : <>
       {w.seconds >= 60 && show !== 'signins' && show !== 'changes' && <p class="weekly panel"><span><b>{span(w.seconds)}</b>watched in the last 7 days</span>{w.episodes > 0 && <span><b>{w.episodes}</b>{w.episodes === 1 ? 'episode' : 'episodes'} finished</span>}{w.movies > 0 && <span><b>{w.movies}</b>{w.movies === 1 ? 'movie' : 'movies'} finished</span>}</p>}

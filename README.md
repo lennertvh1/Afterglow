@@ -13,6 +13,16 @@ You need a Jellyfin server, version 10.11 or newer.
 
 The image is available for amd64 and arm64. To update: `docker compose pull && docker compose up -d`.
 
+## Without Jellyfin (test version)
+
+The `next` image can run on its own, in one container: [`compose.standalone.yaml`](compose.standalone.yaml). Leave out `JELLYFIN_URL`, mount your media read-only and open port 8421. The setup code for the first account is in the container log.
+
+- Accounts: passwords are stored with Argon2id, sessions in a cookie that scripts cannot read, and repeated guesses are slowed down. Passkeys work when Afterglow has an https address; set `PUBLIC_URL` to that address, and `TRUST_PROXY=1` when a reverse proxy sits in front of it.
+- Profiles: up to 8 per account, each with its own history, list and settings, and an optional PIN.
+- Descriptions, cast and artwork for shows come from [TVmaze](https://www.tvmaze.com) (CC BY-SA), no key needed. Movies use TMDB when `TMDB_API_KEY` is set. This product uses the TMDB API but is not endorsed or certified by TMDB.
+- Not there yet: converting video while you watch, subtitles, thumbnails on the timeline and skipping intros. Only files that your browser can play as they are will play.
+- Forgot the owner password? `docker exec -i afterglow-next node server.mjs reset-password <name>`, type the new password, then Ctrl+D.
+
 ## Good to know
 
 - Create new users in Jellyfin. Everyone has their own watch history, list and followed shows.
@@ -30,4 +40,4 @@ Player keys: space (pause), arrows (seek, volume), F (full screen), M (mute), N 
 
 ## License
 
-[MIT](LICENSE). Afterglow also includes [Preact](https://preactjs.com) (MIT), [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0) and the [Funnel](https://github.com/Dicotype/Funnel) typefaces (SIL Open Font License 1.1). Afterglow is not affiliated with the Jellyfin project.
+[MIT](LICENSE). Afterglow also includes [Preact](https://preactjs.com) (MIT), [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0), [SimpleWebAuthn](https://simplewebauthn.dev) (MIT) and the [Funnel](https://github.com/Dicotype/Funnel) typefaces (SIL Open Font License 1.1). Afterglow is not affiliated with the Jellyfin project.

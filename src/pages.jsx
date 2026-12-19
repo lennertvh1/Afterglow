@@ -86,7 +86,7 @@ export function Home() {
   if (!d) return error ? <Problem error={error} retry={reload} /> : <Loading />;
   const seenT = new Set(), picks = [...d.resume, ...d.next, ...d.films, ...d.series].filter(i => { const s = i.SeriesId || i.Id; return !seenT.has(s) && seenT.add(s); }).slice(0, 6);
   const top = picks.find(i => i.Id === pick) || picks[0];
-  if (!top) return <div class="page"><div class="notice panel"><h1>Nothing to watch yet</h1><p>Add movies or shows in Jellyfin and they will appear here. Meanwhile, you can follow shows in the calendar.</p><A class="btn main" href="/calendar">Open the calendar</A></div></div>;
+  if (!top) return <div class="page"><div class="notice panel"><h1>Nothing to watch yet</h1><p>Add movies or shows to your media folders and they will appear here. Meanwhile, you can follow shows in the calendar.</p><A class="btn main" href="/calendar">Open the calendar</A></div></div>;
   const started = top.UserData?.PlaybackPositionTicks > 0, playable = top.Type !== 'Series' && top.Type !== 'Season';
   return <div class="home">
     <Stage i={top} side={picks.length > 1 && <div class="picker" role="group" aria-label="Choose what is on stage">{picks.map(i => <button key={i.Id} aria-pressed={i.Id === top.Id} onClick={() => setPick(i.Id)} aria-label={i.SeriesName || i.Name}><Pic eager src={[still(i, 360), poster(i, 300)]} fallback={i.SeriesName || i.Name} /><Bar v={progress(i)} /></button>)}</div>}>
@@ -202,7 +202,7 @@ export function Library({ type, title, fav, person }) {
     <div class="filters push"><label class="pill"><span>Sort by</span><select value={sort} onChange={e => set('sort', e.target.value)}>{Object.entries(SORT).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select></label>
       <label class="pill toggle"><input type="checkbox" checked={unseen} onChange={e => set('unwatched', e.target.checked && '1')} /><span>Unwatched only</span></label></div></header>
     {genres?.length > 1 && <div class="genres" role="group" aria-label="Genre"><button aria-pressed={!genre} onClick={() => set('genre', '')}>All</button>{genres.map(g => <button key={g.Id} aria-pressed={genre === g.Name} onClick={() => set('genre', genre === g.Name ? '' : g.Name)}>{g.Name}</button>)}</div>}
-    {error && !data ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : !data.items.length ? <div class="notice"><p>{genre || unseen ? 'Nothing matches these filters.' : fav ? 'Your list is empty. Add movies and shows with the heart on their page.' : 'Nothing here yet. Add files in Jellyfin and they will appear here.'}</p></div> : <div class="grid">{data.items.map(i => <Poster i={i} key={i.Id} />)}</div>}
+    {error && !data ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : !data.items.length ? <div class="notice"><p>{genre || unseen ? 'Nothing matches these filters.' : fav ? 'Your list is empty. Add movies and shows with the heart on their page.' : 'Nothing here yet. Add files to your media folders and they will appear here.'}</p></div> : <div class="grid">{data.items.map(i => <Poster i={i} key={i.Id} />)}</div>}
     <div ref={end} /></div>;
 }
 
@@ -264,7 +264,7 @@ function Episodes({ series, next }) {
 }
 
 // ---------- Who is watching ----------
-export const Face = ({ u }) => <span class="face" style={{ '--fh': [...u.name].reduce((n, c) => n * 31 + c.charCodeAt(0) >>> 0, 7) % 360 }}>{u.tag ? <Pic src={avatar(u)} fallback={u.name[0]} /> : u.name[0]?.toUpperCase()}</span>;
+export const Face = ({ u }) => <span class="face" style={{ '--fh': u.hue ?? [...u.name].reduce((n, c) => n * 31 + c.charCodeAt(0) >>> 0, 7) % 360 }}>{u.tag ? <Pic src={avatar(u)} fallback={u.name[0]} /> : u.name[0]?.toUpperCase()}</span>;
 export function Door({ switching }) {
   const acc = session.accounts, [form, setForm] = useState(!acc.length), [name, setName] = useState(''), [pw, setPw] = useState(''), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
   useEffect(() => { document.title = 'Who’s watching? | Afterglow'; }, []);

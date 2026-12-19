@@ -12,3 +12,5 @@ await cp('public', 'dist', { recursive: true });
 const [js, meta] = Object.entries(r.metafile.outputs).find(([, v]) => v.entryPoint === 'src/main.jsx');
 const html = await readFile('src/index.html', 'utf8');
 await writeFile('dist/index.html', html.replace('%JS%', js.replace('dist', '')).replace('%CSS%', meta.cssBundle.replace('dist', '')));
+// The passkey library goes into one file next to the server, so the image needs no node_modules.
+await build({ entryPoints: ['own/webauthn.mjs'], bundle: true, platform: 'node', format: 'esm', target: 'node24', minify: true, outfile: 'webauthn.bundle.mjs', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });

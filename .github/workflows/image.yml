@@ -1,9 +1,9 @@
 name: Image
 
-# Every push to main is tested and published as a ready-to-run Docker image.
+# Every push is tested and published as a Docker image: main as latest, next as the test version.
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   pull_request:
   workflow_dispatch:
 
@@ -24,7 +24,7 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Test
         run: |
@@ -36,10 +36,11 @@ jobs:
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
-          PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           version="$(node -p "require('./package.json').version")"
+          tags="--tag $image:next"; if [ "$GITHUB_REF" = refs/heads/main ]; then tags="--tag $image:latest --tag $image:$version"; fi
           docker buildx create --use
           output="--output=type=cacheonly"
           if [ "$PUBLISH" = true ]; then
@@ -52,4 +53,4 @@ jobs:
             --label "org.opencontainers.image.licenses=MIT" \
             --label "org.opencontainers.image.version=$version" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$image:latest" --tag "$image:$version" .
+            $tags .

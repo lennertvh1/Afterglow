@@ -143,7 +143,7 @@ export class Session {
     const turn = this.turn = (this.turn || 0) + 1; await this.report('/Stopped'); this.item = null; this.state = 'LOADING'; this.error = null; this.ended = false; if (!safe) this.tries = 0;
     const { id, token } = this.user, item = await this.io.call(token, `/Items/${itemId}?userId=${id}`), { profile, strong } = castProfile(this.dev.model, safe);
     const play = await this.io.call(token, `/Items/${itemId}/PlaybackInfo`, { method: 'POST', body: { UserId: id, DeviceProfile: profile, MaxStreamingBitrate: profile.MaxStreamingBitrate, AudioStreamIndex: audio ?? undefined, SubtitleStreamIndex: sub ?? undefined, EnableDirectPlay: !safe, EnableDirectStream: true, EnableTranscoding: true, AllowVideoStreamCopy: !safe, AllowAudioStreamCopy: !safe, AutoOpenLiveStream: true } });
-    const src = play.MediaSources?.[0]; if (!src || play.ErrorCode) throw new Error('Jellyfin cannot play this file on the TV.');
+    const src = play.MediaSources?.[0]; if (!src || play.ErrorCode) throw new Error(play.ErrorCode === 'NeedsConversion' ? 'This file has to be converted for the TV, which this version cannot do yet.' : 'This file cannot be played on the TV.');
     if (turn !== this.turn) return;
     const direct = src.SupportsDirectPlay && !src.TranscodingUrl, base = `http://${this.chan.local.replace(/^::ffff:/, '')}:${this.io.port}`, subIndex = sub ?? src.DefaultSubtitleStreamIndex ?? -1;
     const st = src.MediaStreams.find(x => x.Type === 'Subtitle' && x.Index === subIndex && x.DeliveryMethod === 'External' && x.DeliveryUrl), ep = item.Type === 'Episode';
@@ -153,7 +153,7 @@ export class Session {
     const media = {
       contentId: base + (direct ? this.io.directUrl(item, src, play, token) : `/jf${src.TranscodingUrl}`), contentType: direct ? 'video/mp4' : 'application/x-mpegURL', streamType: 'BUFFERED', duration: this.dur,
       ...(direct ? {} : strong ? { hlsSegmentFormat: 'fmp4', hlsVideoSegmentFormat: 'fmp4' } : { hlsSegmentFormat: 'ts_aac', hlsVideoSegmentFormat: 'mpeg2_ts' }),
-      metadata: { metadataType: ep ? 2 : 1, title: item.Name, ...(ep ? { seriesTitle: item.SeriesName, season: item.ParentIndexNumber, episode: item.IndexNumber } : {}), images: art ? [{ url: `${base}/jf/Items/${art[0]}/Images/${art[1]}?maxWidth=780` }] : [] },
+      metadata: { metadataType: ep ? 2 : 1, title: item.Name, ...(ep ? { seriesTitle: item.SeriesName, season: item.ParentIndexNumber, episode: item.IndexNumber } : {}), images: art ? [{ url: `${base}/jf/Items/${art[0]}/Images/${art[1]}?maxWidth=780&ApiKey=${token}` }] : [] },
       ...(st ? { tracks: [{ trackId: 1, type: 'TEXT', subtype: 'SUBTITLES', trackContentId: `${base}/jf${st.DeliveryUrl}`, trackContentType: 'text/vtt', language: (st.Language || 'en').slice(0, 2), name: st.DisplayTitle || 'Subtitles' }], textTrackStyle: { backgroundColor: '#00000000', foregroundColor: '#FFFFFFFF', edgeType: 'OUTLINE', edgeColor: '#000000FF', fontScale: 1, fontGenericFamily: 'SANS_SERIF' } } : {}),
     };
     const r = await this.chan.media({ type: 'LOAD', media, autoplay: true, currentTime: at, sessionId: this.chan.session, ...(st ? { activeTrackIds: [1] } : {}) }, 45000);

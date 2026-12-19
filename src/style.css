@@ -117,3 +117,9 @@ input[type=range]{appearance:none;-webkit-appearance:none;height:24px;background
 @media(max-width:430px){.brand span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.brand{padding:0 .8rem}.brand .mark{height:26px;width:32px}}
 @media(max-width:760px){.castbar{bottom:calc(5.4rem + env(safe-area-inset-bottom));grid-template-columns:auto minmax(0,1fr) auto;padding:.7rem .8rem .3rem}.castbar .thumb{width:64px}.castbar .vol{display:none}.castbar .knobs{grid-column:1/-1;grid-row:3;justify-content:center}.castbar .end{grid-column:3;grid-row:1}.castbar .seek{grid-row:2}[data-cast] .home,[data-cast] .page{padding-bottom:19rem}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,:root{transition:none!important;animation-duration:.01ms!important}.loading i,.spin i{animation-duration:2.5s!important}}
+
+/* accounts without Jellyfin */
+.field small{color:var(--dim);font-size:.86rem}.people button span:last-child{display:inline-flex;align-items:center;gap:.35rem;justify-content:center}.tick{display:flex;gap:.6rem;align-items:center}
+.pin{justify-items:center;text-align:center}.pin .face{width:96px;font-size:2.4rem}.pin input{text-align:center;letter-spacing:.5em;font-size:1.4rem}
+.dress{display:flex;align-items:center;gap:1.2rem}.dress .face{width:76px;font-size:1.9rem;flex:none}.dress div{display:flex;flex-wrap:wrap;gap:.3rem}.dress button{width:40px;height:40px;border:4px solid transparent;background-clip:padding-box;border-radius:50%;background-color:oklch(.78 .12 var(--fh))}.dress button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
+.drawer{padding:0 0 1.2rem;display:grid;gap:.8rem;max-width:30rem;justify-items:start}.drawer form,.drawer .field,.sheet.small form{width:100%;display:grid;gap:1rem}.drawer h1,.sheet.small h1{font-size:1.5rem}.sheet.small{max-width:26rem}.sheet.small form{padding:1.8rem}

@@ -57,7 +57,7 @@ export function Player({ id }) {
       const r = await api.playback(id, { DeviceProfile: profile(q), MaxStreamingBitrate: q, MediaSourceId: first?.Id, AudioStreamIndex: audio ?? undefined, SubtitleStreamIndex: sub ?? undefined, EnableDirectPlay: !custom && !s.noDirect, EnableDirectStream: true, EnableTranscoding: true, AllowVideoStreamCopy: !s.noCopy, AllowAudioStreamCopy: !s.noCopy, AutoOpenLiveStream: true });
       if (n !== s.n) return;
       const m = r.MediaSources?.[0];
-      if (!m || r.ErrorCode) throw new Error(r.ErrorCode === 'NotAllowed' ? 'Your account is not allowed to play this.' : 'Jellyfin cannot play this file.');
+      if (!m || r.ErrorCode) throw new Error(r.ErrorCode === 'NotAllowed' ? 'Your account is not allowed to play this.' : r.ErrorCode === 'NeedsConversion' ? 'Your browser cannot play this file as it is. Converting while you watch is not built in yet.' : 'This file cannot be played.');
       const direct = m.SupportsDirectPlay && !m.TranscodingUrl, a = audio ?? m.DefaultAudioStreamIndex, want = sub ?? m.DefaultSubtitleStreamIndex ?? -1;
       Object.assign(s, { source: { ...m, DefaultAudioStreamIndex: base ?? m.DefaultAudioStreamIndex }, session: r.PlaySessionId, audio: a, sub: want, method: direct ? 'DirectPlay' : m.TranscodingInfo || !m.SupportsDirectStream ? 'Transcode' : 'DirectStream', q });
       setSrc(m); setSel({ audio: a, sub: want, q }); setDur((m.RunTimeTicks || 0) / ticks);
@@ -76,7 +76,7 @@ export function Player({ id }) {
     } catch (e) { if (n === s.n) { setErr(e.message); setWait(false); } }
   }
   // If direct play fails, try remuxing first and a full transcode after that.
-  const fallback = () => { const s = S.current; if (!s.source || s.stuck) return; const o = { at: s.pos, audio: s.audio, sub: s.sub, q: s.q }; if (!s.noDirect && s.method === 'DirectPlay') s.noDirect = true; else if (!s.noCopy) s.noCopy = s.noDirect = true; else { s.stuck = true; stop(); setWait(false); return setErr('This file cannot be played. Check the Jellyfin logs to see why transcoding fails.'); } load(o); };
+  const fallback = () => { const s = S.current; if (!s.source || s.stuck) return; const o = { at: s.pos, audio: s.audio, sub: s.sub, q: s.q }; if (!s.noDirect && s.method === 'DirectPlay') s.noDirect = true; else if (!s.noCopy) s.noCopy = s.noDirect = true; else { s.stuck = true; stop(); setWait(false); return setErr('This file cannot be played. The server log shows why.'); } load(o); };
 
   useEffect(() => {
     let on = true; const v = video.current; v.volume = vol;

@@ -7,10 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { JsonFile, TvMaze, buildCalendar } from './tv.mjs';
 import { Session, device, discover, sessionFor, stopAll } from './cast.mjs';
 import { Activity, browserName } from './activity.mjs';
+import { Own } from './own/own.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8420);
 const JELLYFIN = new URL(process.env.JELLYFIN_URL || 'http://127.0.0.1:8096');
+// Without a Jellyfin address, Afterglow runs on its own: accounts, library and progress live here.
+const OWN = !process.env.JELLYFIN_URL;
+if (OWN) process.umask(0o077); // only this user may read the accounts
 const DATA = process.env.DATA_DIR || path.join(root, 'data');
 const DIST = path.join(root, 'dist');
 const basePath = JELLYFIN.pathname.replace(/\/$/, '');
@@ -21,7 +25,18 @@ const follows = await new JsonFile(path.join(DATA, 'follows.json'), {}).load();
 const settings = await new JsonFile(path.join(DATA, 'settings.json'), {}).load();
 const maze = new TvMaze(path.join(DATA, 'tv-cache.json'), { base: process.env.TVMAZE_URL || undefined });
 await maze.load();
-const activity = new Activity(await new JsonFile(path.join(DATA, 'activity.json'), { list: [] }).load(), (u, id) => jf(u.token, `/Items/${encodeURIComponent(id)}?userId=${u.id}`));
+const activity = new Activity(await new JsonFile(path.join(DATA, 'activity.json'), { list: [] }).load(), (u, id) => OWN ? own.call(u.id, 'GET', `/Items/${id}`, new URLSearchParams()) : jf(u.token, `/Items/${encodeURIComponent(id)}?userId=${u.id}`));
+const dirs = (v, d) => (v || d).split(':').map(x => x.trim()).filter(Boolean);
+const own = OWN && new Own({
+  data: DATA, maze, roots: { shows: dirs(process.env.SHOWS_DIR, '/media/shows'), movies: dirs(process.env.MOVIES_DIR, '/media/movies') }, tmdb: process.env.TMDB_API_KEY || null,
+  publicUrl: process.env.PUBLIC_URL || null, trustProxy: process.env.TRUST_PROXY === '1', deviceName: browserName, activity: () => activity,
+  onProfileGone: id => { delete follows.data[id]; delete settings.data[id]; follows.save(); settings.save(); activity.clear(id); },
+});
+// Emergency exit for a forgotten password, from the command line of the server.
+if (process.argv[2] === 'reset-password') {
+  if (!own || !process.argv[3]) { console.error('Usage: node server.mjs reset-password <name>, with the new password on standard input.'); process.exit(1); }
+  let pw = ''; for await (const c of process.stdin) pw += c; try { await own.auth.resetPassword(process.argv[3], pw.replace(/\r?\n$/, '')); console.log('Password changed. All devices are signed out.'); process.exit(0); } catch (e) { console.error(e.message); process.exit(1); }
+}
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const CSP = "default-src 'self'; img-src 'self' data: blob: https://static.tvmaze.com; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
@@ -65,6 +80,7 @@ function proxy(req, res, url, opts = {}) {
 }
 
 async function jf(token, p, { method = 'GET', body } = {}) {
+  if (OWN) { const who = own.auth.readTicket(token), u = new URL(p, 'http://own'); if (!who) throw new HttpError(401, 'Your session has expired.'); return own.call(who.id, method, u.pathname, u.searchParams, body); }
   const r = await fetch(`${JELLYFIN.origin}${basePath}${p}`, {
     method, body: body && JSON.stringify(body),
     headers: { ...(body ? { 'content-type': 'application/json' } : {}), authorization: `MediaBrowser Client="Afterglow", Device="Server", DeviceId="afterglow-server", Version="1.0.0", Token="${token}"` },
@@ -91,7 +107,7 @@ const castIo = {
 
 // --- Who is asking? Every request needs a valid Jellyfin token. ---
 const sessions = new Map();
-const whoami = req => byToken((req.headers['x-afterglow-token'] || '').trim());
+const whoami = req => OWN ? own.who(req) : byToken((req.headers['x-afterglow-token'] || '').trim());
 async function byToken(token) {
   if (!/^[A-Za-z0-9]{16,128}$/.test(token)) throw new HttpError(401, 'Sign in first.');
   const hit = sessions.get(token);
@@ -157,6 +173,8 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 async function api(req, res, url) {
   const p = url.pathname.slice(4), m = req.method;
   if (p === '/health') return json(res, 200, { ok: true });
+  if (OWN && (p === '/auth' || p.startsWith('/auth/'))) return own.authApi(req, res, url);
+  if (p === '/auth') return json(res, 200, { mode: 'jellyfin' });
   const u = await whoami(req);
   // One list per user, keyed by Jellyfin user id.
   const mine = follows.data[u.id] || [];
@@ -255,15 +273,16 @@ async function serveStatic(req, res, url) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://afterglow');
-    if (url.pathname.startsWith('/jf/')) return await watched(req, res, url);
+    if (url.pathname.startsWith('/jf/')) return await (OWN ? own.http(req, res, url) : watched(req, res, url));
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     await serveStatic(req, res, url);
   } catch (e) {
     if (!e.status) console.error(e);
     if (res.headersSent) return res.destroy();
-    json(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the server.' });
+    json(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the server.', ...(e.pin && { pin: true }), ...(e.confirm && { confirm: true }) });
   }
 });
 server.requestTimeout = 0;
-server.listen(PORT, () => console.log(`Afterglow is running on port ${PORT}, Jellyfin at ${JELLYFIN.origin}${basePath}`));
+server.listen(PORT, () => console.log(`Afterglow is running on port ${PORT}${OWN ? '' : `, Jellyfin at ${JELLYFIN.origin}${basePath}`}`));
+if (own) own.start();
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await Promise.allSettled([stopAll(), activity.flush(), follows.save(), settings.save(), maze.cache.save()]); process.exit(0); });

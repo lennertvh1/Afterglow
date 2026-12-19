@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
-import { logout, prefs, session } from './api.js';
+import { logout, own, prefs, session } from './api.js';
 import { A, toast } from './lib.jsx';
 import { LANGUAGES, change, useSettings } from './settings.js';
+import { AccountSettings } from './account.jsx';
 import { captionStyle } from './player-ui.jsx';
 
 const Row = ({ title, help, children }) => <div class="row"><div><h3>{title}</h3>{help && <p class="sub">{help}</p>}</div>{children}</div>;
@@ -17,13 +18,13 @@ export function Settings() {
     <section class="panel"><h2>Playback</h2>
       <Switch k="autoplay" title="Autoplay next episode" help="Starts the next episode when the countdown runs out." />
       <Pick title="Show the next episode" help="How long before the end, for episodes without known credits." value={s.nextCard} onPick={v => set('nextCard', v)} options={[[15, '15 s'], [30, '30 s'], [45, '45 s'], [60, '60 s']]} />
-      <Pick title="Countdown at the credits" help="Used when Jellyfin knows where the credits start." value={s.countdown} onPick={v => set('countdown', v)} options={[[5, '5 s'], [10, '10 s'], [15, '15 s']]} />
-      <Switch k="skipIntro" title="Skip intros automatically" help="Works when Jellyfin knows where the intro is." />
+      <Pick title="Countdown at the credits" help="Used when the start of the credits is known." value={s.countdown} onPick={v => set('countdown', v)} options={[[5, '5 s'], [10, '10 s'], [15, '15 s']]} />
+      <Switch k="skipIntro" title="Skip intros automatically" help="Works when the place of the intro is known." />
       <Pick title="Quality on this device" help="Lower this if playback stutters." value={q} onPick={v => { prefs.set('quality', v); setQ(v); }} options={[[200e6, 'Original'], [20e6, '20 Mbps'], [8e6, '8'], [4e6, '4'], [1.5e6, '1.5']]} />
     </section>
     <section class="panel"><h2>Languages</h2>
-      <Choose title="Audio" value={s.audio} onPick={v => set('audio', v)} options={[['', 'Jellyfin default'], ...LANGUAGES]} />
-      <Choose title="Subtitles" help="If a video does not have this language, the Jellyfin default applies." value={s.subs} onPick={v => set('subs', v)} options={[['', 'Jellyfin default'], ['off', 'Off'], ...LANGUAGES]} />
+      <Choose title="Audio" value={s.audio} onPick={v => set('audio', v)} options={[['', 'Default'], ...LANGUAGES]} />
+      <Choose title="Subtitles" help="If a video does not have this language, the default of the file applies." value={s.subs} onPick={v => set('subs', v)} options={[['', 'Default'], ['off', 'Off'], ...LANGUAGES]} />
     </section>
     <section class="panel"><h2>Subtitle style</h2>
       <div class="preview"><div class="caps" data-bg={s.subBg} style={captionStyle(s)}><p><span>You can read this from the couch.</span></p></div></div>
@@ -32,6 +33,6 @@ export function Settings() {
       <Pick title="Colour" value={s.subColor} onPick={v => set('subColor', v)} options={[['white', 'White'], ['yellow', 'Yellow']]} />
       <Switch k="subBg" title="Background behind subtitles" />
     </section>
-    <section class="panel"><h2>Account</h2><Row title={session.user.name} help="Settings are saved to your account and follow you to other devices."><span class="acts"><A class="btn small" href="/who">Switch user</A><button class="btn small" onClick={logout}>Sign out</button></span></Row></section>
+    {own.state ? <AccountSettings /> : <section class="panel"><h2>Account</h2><Row title={session.user.name} help="Settings are saved to your account and follow you to other devices."><span class="acts"><A class="btn small" href="/who">Switch user</A><button class="btn small" onClick={logout}>Sign out</button></span></Row></section>}
   </div>;
 }

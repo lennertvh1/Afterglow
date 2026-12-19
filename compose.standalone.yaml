@@ -1,0 +1,15 @@
+services:
+  afterglow-next:
+    image: ghcr.io/lennertvh1/afterglow:next
+    container_name: afterglow-next
+    restart: unless-stopped
+    network_mode: host # needed to find TVs on the network
+    environment:
+      PORT: 8421
+      # PUBLIC_URL: https://tv.example.com # your https address, for passkeys
+    volumes:
+      - afterglow-next-data:/data
+      - /path/to/shows:/media/shows:ro
+      - /path/to/movies:/media/movies:ro
+volumes:
+  afterglow-next-data:
