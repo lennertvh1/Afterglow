@@ -1,0 +1,18 @@
+{
+  "name": "afterglow",
+  "version": "1.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@fontsource-variable/funnel-display": "^5.3.1",
+    "@fontsource-variable/funnel-sans": "^5.3.1",
+    "esbuild": "^0.25.0",
+    "hls.js": "^1.6.0",
+    "preact": "^10.26.0"
+  }
+}

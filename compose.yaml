@@ -1,0 +1,12 @@
+services:
+  afterglow:
+    build: .
+    container_name: afterglow
+    restart: unless-stopped
+    network_mode: host # needed to find TVs on the network; the app uses port 8420
+    environment:
+      JELLYFIN_URL: http://127.0.0.1:8096
+    volumes:
+      - afterglow-data:/data
+volumes:
+  afterglow-data:
