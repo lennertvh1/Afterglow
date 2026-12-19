@@ -1,6 +1,6 @@
 // Starts the app on an emulated Android TV, with a real Afterglow server, and uses only the remote control.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, copyFileSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const FF = process.env.FFMPEG, W = '/tmp/ag', OUT = process.env.OUT || 'e2e-out', APP = 'app.afterglow.tv', PW = 'een rustige avond', sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -35,5 +35,5 @@ let code = 1; try {
   await key('BACK'); await sleep(500); if (await has('.player')) await key('BACK'); await until('back to the show', () => has('.eps li'), 10); await sleep(1500); shot('8-back'); assert.ok(!await js("document.documentElement.classList.contains('playing')"));
   // HDR and surround sound, which this emulator cannot play: the server has to convert it.
   const two = (await call('GET', '/jf/Items?includeItemTypes=Episode&sortBy=SortName')).Items.find(i => i.IndexNumber === 2); await js(`location.href='/watch/${two.Id}'`).catch(() => {}); await until('HDR video runs', async () => (await time()) >= 3, 90); await sleep(400); shot('9-hdr'); console.log('hdr', (await live())?.method, px('9-hdr')); assert.ok(Number(/SATAVG=([\d.]+)/.exec(px('9-hdr').join())[1]) > 8);
-  adb('shell', 'am', 'force-stop', APP); await sleep(1000); adb('shell', 'am', 'start', '-n', `${APP}/.MainActivity`); await sleep(9000); shot('10-again'); console.log('ALL GOOD'); code = 0;
+  adb('shell', 'am', 'force-stop', APP); await sleep(1000); adb('shell', 'am', 'start', '-n', `${APP}/.MainActivity`); await sleep(9000); shot('10-again'); const list = ['1-start', '2-code', '3-home', '4-show', '5-playing', '6-menu', '7-subtitles', '8-back', '9-hdr', '10-again']; execFileSync(FF, ['-v', 'error', '-y', ...list.flatMap(n => ['-i', `${OUT}/${n}.png`]), '-filter_complex', `${list.map((_, i) => `[${i}]scale=800:450[s${i}]`).join(';')};${list.map((_, i) => `[s${i}]`).join('')}xstack=inputs=10:layout=${list.map((_, i) => `${i % 2 * 800}_${Math.floor(i / 2) * 450}`).join('|')}`, '-q:v', '6', `${OUT}/all.jpg`]); console.log(`SHEET ${readFileSync(`${OUT}/all.jpg`).toString('base64')}`); console.log('ALL GOOD'); code = 0;
 } catch (e) { console.error('FAILED', e); try { shot('failed'); } catch { /* no screen */ } } finally { try { writeFileSync(`${OUT}/log.txt`, adb('logcat', '-d', '-t', '3000')); } catch { /* no emulator */ } srv.kill(); process.exit(code); }
