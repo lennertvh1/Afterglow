@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, avatar, backdrop, face, login, logout, own as alone, peek, poster, put, session, still } from './api.js';
+import { api, avatar, backdrop, face, login, logo, logout, own as alone, peek, poster, put, session, still } from './api.js';
 import { Filling } from './account.jsx';
 import { castMenu } from './cast.jsx';
 import { isTv } from './tv.js';
@@ -65,7 +65,8 @@ function Rail({ title, link, children }) {
     <div class="track" ref={ref} onScroll={measure}>{children}</div></section>;
 }
 
-const Title = ({ i, as: H = 'h1' }) => { const name = i.SeriesName || i.Name; return <H class="title"><span class={name.length > 18 ? 'long' : ''}>{name}</span></H>; };
+// A logo only when it is transparent and readable; the server checks that. Otherwise the name in letters.
+const Title = ({ i, as: H = 'h1' }) => { const name = i.SeriesName || i.Name, src = alone.state && logo(i), [bad, setBad] = useState(null); return <H class="title">{src && bad !== src ? <img src={src} alt={name} onError={() => setBad(src)} /> : <span class={name.length > 18 ? 'long' : ''}>{name}</span>}</H>; };
 
 // The stage: sharp artwork in a rounded frame, with the same image blurred all around it.
 function Stage({ i, children, side, detail }) {
@@ -229,8 +230,8 @@ function Artwork({ i, close }) {
   useEffect(() => { ref.current.showModal(); api.artwork(i.Id).then(setD).catch(e => setErr(e.message)); }, []);
   const pick = async url => { if (busy) return; setBusy(true); try { await api.setArtwork(i.Id, kind, url); changed(); toast('Artwork changed'); ref.current.close(); } catch (e) { setErr(e.message); setBusy(false); } };
   return <dialog class="sheet wide" ref={ref} onClose={close} onClick={e => e.target === ref.current && ref.current.close()}><div><header><h2>Choose artwork</h2><button class="ico" onClick={() => ref.current.close()} aria-label="Close"><Icon n="x" /></button></header>
-    <div class="seasons" role="group" aria-label="Kind">{ARTS.map(([k, n]) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{n}</button>)}</div>{err && <p class="error" role="alert">{err}</p>}
-    {!d ? !err && <Loading /> : d[kind].length ? <div class="choices" data-kind={kind}>{d[kind].map((x, n) => <button key={x.url} disabled={busy} onClick={() => pick(x.url)} aria-label={`${ARTS.find(a => a[0] === kind)[1]} ${n + 1}`}><img src={`/jf/Choices/${i.Id}/${kind}/${n}`} alt="" loading="lazy" /></button>)}</div> : <p class="quiet">There is nothing to choose from for this title.</p>}
+    <div class="seasons" role="group" aria-label="Kind">{[...ARTS, ...(d?.logo.length ? [['logo', 'Logo']] : [])].map(([k, n]) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{n}</button>)}</div>{err && <p class="error" role="alert">{err}</p>}
+    {!d ? !err && <Loading /> : d[kind].length ? <div class="choices" data-kind={kind}>{d[kind].map((x, n) => <button key={x.url} disabled={busy} onClick={() => pick(x.url)} aria-label={`${cap(kind)} ${n + 1}`}><img src={`/jf/Choices/${i.Id}/${kind}/${n}`} alt="" loading="lazy" /></button>)}</div> : <p class="quiet">There is nothing to choose from for this title.</p>}
     <div class="acts"><button class="btn" disabled={busy} onClick={() => pick(null)}>Use the automatic choice</button></div></div></dialog>;
 }
 export function Detail({ id }) {

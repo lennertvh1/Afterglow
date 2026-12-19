@@ -11,6 +11,7 @@ import { Library, idOf } from './library.mjs';
 import { Streams, Subtitles, plan } from './stream.mjs';
 import { EVERY, GRID, Prep } from './prep.mjs';
 import { Watcher } from './watch.mjs';
+import { Tmdb } from './tmdb.mjs';
 import { Folders } from './folders.mjs';
 
 const T = 1e7, HEX = /^[0-9a-f]{32}$/, MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' };
@@ -27,7 +28,7 @@ export class Own {
     this.db = openDb(path.join(data, 'afterglow.db')); this.art = path.join(data, 'artwork'); this.deviceName = deviceName; this.activity = activity; this.onProfileGone = onProfileGone || (() => {}); this.fetchFn = fetchFn; this.trustProxy = trustProxy;
     this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log }); this.lastFile = 0;
     this.prep = new Prep({ db: this.db, dir: path.join(data, 'thumbnails'), gpu: () => this.streams.gpu, busy: () => this.streams.busy || Date.now() - this.lastFile < 60000, log }); this.watcher = new Watcher(() => this.look());
-    this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb, log, probeFile });
+    this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.tmdb = new Tmdb(this.db, tmdb || {}); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb: this.tmdb, log, probeFile });
   }
   start() { this.look(); this.timer = setInterval(() => this.look(), 15 * 60e3); this.timer.unref(); }
   look() { return this.lib.scan(true).then(() => { if (this.closing) return; this.watcher.set(this.lib.dirs || []); if (this.lib.early) { clearTimeout(this.soon); this.soon = setTimeout(() => this.look(), 25000); this.soon.unref(); } this.warm(); }); }
@@ -99,6 +100,8 @@ export class Own {
     if (p === '/folders' && m === 'PUT') { A.owner(s); A.fresh(s); this.lib.roots = await this.folders.save(await body(req)); this.look(); return again(); }
     if ((k = p.match(/^\/artwork\/([0-9a-f]{32})$/)) && m === 'GET') { A.owner(s); return json(res, 200, await this.choices(k[1])); }
     if (k && m === 'PUT') { A.owner(s); const b = await body(req), offer = await this.choices(k[1]), list = Object.hasOwn(offer, b.kind) && offer[b.kind]; if (!list || (b.url !== null && !list.some(x => x.url === b.url))) throw new Refused(400, 'That picture is not available.'); const i = this.lib.items.get(k[1]), o = { ...i.own }; if (b.url === null) delete o[b.kind]; else o[b.kind] = b.url; this.lib.put({ ...i, own: o }); return json(res, 200, { ok: true }); }
+    if (p === '/tmdb' && m === 'GET') { A.owner(s); return json(res, 200, this.tmdb.state); }
+    if (p === '/tmdb' && m === 'PUT') { A.owner(s); A.fresh(s); const k = `tmdb:${s.account.id}`; A.guard(k); try { await this.tmdb.save((await body(req)).key ?? null); } catch (e) { A.miss(k); throw e; } A.clearMisses(k); this.offers?.clear(); this.look(); return json(res, 200, this.tmdb.state); }
     if (p === '/import' && m === 'POST') { A.owner(s); if (!s.profile) throw new Refused(409, 'Choose a profile first.'); return json(res, 200, await this.importFrom(await body(req), s.profile.id)); }
     throw new Refused(404, 'Not found.');
   }
@@ -233,7 +236,8 @@ export class Own {
   // All artwork that exists for a title, to choose from.
   async choices(id) {
     const i = this.lib.items.get(id); if (!i || i.type === 'Episode') throw new Refused(404, 'Not found.'); this.offers ??= new Map(); const c = this.offers.get(id); if (c && Date.now() - c.at < 36e5) return c.out; const out = { backdrop: [], poster: [], logo: [] };
-    if (i.maze) { for (const p of await this.lib.maze.get(`/shows/${i.maze}/images`, true).catch(() => null) || []) { const o = p.resolutions?.original, k = { background: 'backdrop', poster: 'poster', typography: 'logo' }[p.type]; if (k && o?.url && (k !== 'backdrop' || (o.width || 0) >= 1000)) out[k].push({ url: o.url }); } for (const e of (this.lib.episodes.get(id) || []).slice(0, 12)) if (e.still) out.backdrop.push({ url: e.still, still: true }); }
+    if (i.maze) { for (const p of await this.lib.maze.get(`/shows/${i.maze}/images`, true).catch(() => null) || []) { const o = p.resolutions?.original, k = { background: 'backdrop', poster: 'poster' }[p.type]; if (k && o?.url && (k !== 'backdrop' || (o.width || 0) >= 1000)) out[k].push({ url: o.url }); } for (const e of (this.lib.episodes.get(id) || []).slice(0, 12)) if (e.still) out.backdrop.push({ url: e.still, still: true }); }
+    if (i.tmdbId && this.tmdb.on) { const a = await this.tmdb.art(i.type === 'Movie' ? 'movie' : 'tv', i.tmdbId).catch(() => null); if (a) { out.backdrop.unshift(...a.backdrops.map(url => ({ url }))); out.poster.push(...a.posters.map(url => ({ url }))); for (const url of a.logos) if (await this.tmdb.clear(url)) out.logo.push({ url }); } }
     for (const k of Object.keys(out)) { for (const u of [i[k], i.own?.[k]]) if (u && !out[k].some(x => x.url === u)) out[k].unshift({ url: u }); out[k] = out[k].slice(0, 60); } if (this.offers.size > 50) this.offers.clear(); this.offers.set(id, { at: Date.now(), out }); return out;
   }
   async file(req, res, id, cors) {

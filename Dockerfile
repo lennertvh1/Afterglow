@@ -23,6 +23,8 @@ COPY --from=build /app/webauthn.bundle.mjs ./
 COPY --from=build --chown=node:node /data /data
 COPY package.json server.mjs tv.mjs cast.mjs activity.mjs ./
 COPY own ./own
+# Optional: a TMDB key for everyone who uses this image. Comes from a build secret, so it is never in the repository.
+RUN --mount=type=secret,id=tmdb sh -c 'if [ -s /run/secrets/tmdb ]; then cp /run/secrets/tmdb tmdb.key && chmod 444 tmdb.key; fi'
 USER node
 VOLUME /data
 EXPOSE 8420

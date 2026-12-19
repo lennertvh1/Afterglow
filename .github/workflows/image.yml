@@ -37,6 +37,8 @@ jobs:
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
+          # Optional repository secret: a TMDB key that is put in the published image.
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
@@ -48,7 +50,7 @@ jobs:
             echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
             output="--push"
           fi
-          docker buildx build $output \
+          docker buildx build $output --secret id=tmdb,env=TMDB_API_KEY \
             --platform linux/amd64,linux/arm64 \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.licenses=MIT" \

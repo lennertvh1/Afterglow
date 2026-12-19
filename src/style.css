@@ -149,3 +149,4 @@ html.playing,html.playing body{background:transparent!important}html.playing .am
 
 /* as wide as the longest month, so the buttons next to it stay where they are */
 .months{display:grid;font-variant-numeric:tabular-nums}.months span{grid-area:1/1;white-space:nowrap}.months span[aria-hidden]{visibility:hidden}
+.title img{display:block;max-width:min(520px,72vw);max-height:190px;object-fit:contain;object-position:left bottom;filter:drop-shadow(0 4px 24px rgb(0 0 0/.45))}.choices[data-kind=logo] img{object-fit:contain;padding:1rem}

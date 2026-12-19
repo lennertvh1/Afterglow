@@ -7,6 +7,7 @@ services:
     environment:
       PORT: 8421
       NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+      # TMDB_API_KEY: your-key # optional, can also be entered in Settings
       # PUBLIC_URL: https://tv.example.com # your https address, for passkeys
     volumes:
       - afterglow-next-data:/data

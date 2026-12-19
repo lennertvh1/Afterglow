@@ -1,20 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Own } from '../own/own.mjs';
 import { nameAndYear, parseEpisode, parseMovie } from '../own/library.mjs';
 
+const FF = process.env.FFMPEG || 'ffmpeg', none = spawnSync(FF, ['-version']).status !== 0 && 'ffmpeg is not installed';
 const PW = 'een rustige avond';
 const show = (id, name, year) => ({ id, name, premiered: `${year}-01-01`, status: 'Running', genres: ['Crime'], summary: '<p>About &amp; more</p>', externals: { thetvdb: 100 + id }, image: { original: 'https://static.tvmaze.com/p.jpg' }, rating: { average: 8 }, _embedded: { episodes: [1, 2, 3, 4].map(n => ({ id: n, season: 1, number: n, name: `Real ${n}`, summary: '<p>x</p>', image: { original: `https://static.tvmaze.com/${n}.jpg` } })), cast: [{ person: { id: 7, name: 'Ann Actor' }, character: { name: 'Boss' } }] } });
 const maze = { get: async u => u.startsWith('/search') ? [{ show: show(1, 'MobLand', 1990) }, { show: show(2, 'MobLand', 2025) }] : /images/.test(u) ? [] : show(2, 'MobLand', 2025) };
 const media = h => ({ duration: 3000, container: 'mp4', bitrate: 1, streams: [{ Type: 'Video', Index: 0, Codec: 'h264', Height: h, BitDepth: 8, VideoRangeType: 'SDR' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] });
-async function rig(files) {
+async function rig(files, tmdb) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ag-')), shows = path.join(dir, 'shows'), movies = path.join(dir, 'movies'); await mkdir(shows); await mkdir(movies);
   const put = async f => { await mkdir(path.dirname(path.join(dir, f)), { recursive: true }); await writeFile(path.join(dir, f), 'video data 0123456789'); await utimes(path.join(dir, f), 1e9, 1e9); }; for (const f of files || []) await put(f);
-  let code; const own = new Own({ data: dir, folders: { roots: [dir], first: { shows: [shows], movies: [movies] }, preset: true }, maze, deviceName: () => 'Test', activity: () => null, log: s => { code ??= /code: ([\d ]+)/.exec(s)?.[1]; }, probeFile: async f => media(/2160/.test(f) ? 2160 : 1080), publicUrl: 'https://tv.example' });
+  let code; const own = new Own({ data: dir, folders: { roots: [dir], first: { shows: [shows], movies: [movies] }, preset: true }, maze, tmdb, deviceName: () => 'Test', activity: () => null, log: s => { code ??= /code: ([\d ]+)/.exec(s)?.[1]; }, probeFile: async f => media(/2160/.test(f) ? 2160 : 1080), publicUrl: 'https://tv.example' });
   const srv = http.createServer(async (q, r) => { const u = new URL(q.url, 'http://x'); try { await (u.pathname.startsWith('/jf/') ? own.http(q, r, u) : own.authApi(q, r, u)); } catch (e) { r.writeHead(e.status || 500).end(JSON.stringify({ error: e.message, pin: e.pin, confirm: e.confirm })); if (!e.status) console.error(e); } });
   await new Promise(ok => srv.listen(0, '127.0.0.1', ok)); const base = `http://127.0.0.1:${srv.address().port}`;
   const client = () => { let jar = ''; const f = async (m, p, b, h = {}) => { const r = await fetch(base + p, { method: m, headers: { ...(jar && { cookie: jar }), ...(b && { 'content-type': 'application/json' }), ...h }, body: b && JSON.stringify(b) }), c = r.headers.get('set-cookie'); if (c) { f.raw = c; jar = c.split(';')[0]; } const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, j, h: r.headers }; }; return f; };
@@ -101,6 +103,21 @@ test('a file that is still being copied waits, and replaced artwork is used', as
     const c = (await a('GET', `/api/auth/artwork/${s.id}`)).j; assert.ok(c.backdrop.some(x => x.still)); const put = b => a('PUT', `/api/auth/artwork/${s.id}`, b), tagOf = async () => (await a('GET', `/jf/Items/${s.id}`)).j.BackdropImageTags[0], before = await tagOf();
     assert.equal((await put({ kind: 'backdrop', url: 'http://10.0.0.1/secret' })).s, 400); assert.equal((await put({ kind: '__proto__', url: null })).s, 400); assert.equal((await put({ kind: 'backdrop', url: c.backdrop.at(-1).url })).s, 200); const mine = await tagOf(); assert.notEqual(mine, before); await t.own.lib.scan(); assert.equal(await tagOf(), mine, 'survives a new scan'); await put({ kind: 'backdrop', url: null }); assert.equal(await tagOf(), before);
     const { code } = (await a('POST', '/api/auth/invites', {})).j, m = t.client(); await m('POST', '/api/auth/join', { code, name: 'Bob', password: PW }); assert.equal((await m('GET', `/api/auth/artwork/${s.id}`)).s, 403); assert.equal((await m('GET', `/jf/Choices/${s.id}/backdrop/0`)).s, 404);
+  } finally { await t.end(); }
+});
+
+test('a TMDB key: checked, kept private, and only good artwork is used', { skip: none }, async () => {
+  const good = 'a1'.repeat(16), env = 'b2'.repeat(16), v4 = `eyJ${'x'.repeat(20)}.${'y'.repeat(20)}.${'z'.repeat(20)}`, asked = [], png = (c, box) => execFileSync(FF, ['-v', 'error', '-f', 'lavfi', '-i', `color=${c}:s=200x80:d=0.1,format=rgba${box ? `,drawbox=x=40:y=20:w=120:h=40:color=${box}:t=fill:replace=1` : ''}`, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-']), pics = { '/solid.png': png('white', 'black'), '/dark.png': png('black@0', '0x101010'), '/nice.png': png('black@0', 'white') };
+  const fetchFn = async (u, o = {}) => { u = new URL(u); if (u.host === 'image.tmdb.org') { const b = pics[u.pathname.replace('/t/p/w500', '')]; return { ok: !!b, arrayBuffer: async () => b }; } const key = u.searchParams.get('api_key') || /Bearer (.+)/.exec(o.headers?.authorization || '')?.[1]; asked.push([u.pathname, key]); if (![good, env, v4].includes(key)) return { ok: false, status: 401 }; const p = u.pathname.slice(2), im = { backdrops: [{ file_path: '/text.jpg', iso_639_1: 'en', width: 3840, vote_average: 9 }, { file_path: '/clean.jpg', iso_639_1: null, width: 3840, vote_average: 5 }], posters: [], logos: ['solid', 'dark', 'nice'].map((n, i) => ({ file_path: `/${n}.png`, iso_639_1: 'en', vote_average: 9 - i })) };
+    return { ok: true, status: 200, json: async () => p === '/configuration' ? {} : p.startsWith('/find/102') ? { tv_results: [{ id: 5 }] } : /images$/.test(p) ? im : p === '/search/movie' ? { results: [{ id: 8 }] } : p === '/movie/8' ? { id: 8, title: 'The Film', release_date: '2019-01-01', overview: 'Story', credits: { cast: [{ id: 3, name: 'Star', character: 'Her' }] } } : {} }; };
+  const t = await rig(['shows/MobLand (2025)/Season 1/MobLand - S01E01.mp4', 'movies/Film (2019).mp4'], { fetchFn, base: 'https://tmdb.test/3' }), a = t.client();
+  try {
+    await a('POST', '/api/auth/setup', { code: t.code(), name: 'Anna', password: PW }); await t.own.lib.scan(); const get = () => a('GET', '/api/auth/tmdb'), put = key => a('PUT', '/api/auth/tmdb', { key }), item = n => [...t.own.lib.items.values()].find(i => i.type === n); assert.deepEqual((await get()).j, { source: null, end: null, fallback: false, refused: false }); assert.equal(asked.length, 0, 'without a key TMDB is never asked'); assert.equal(item('Series').logo, null);
+    assert.equal((await put('nonsense')).s, 400); assert.equal((await put('c3'.repeat(16))).s, 400); assert.equal(t.own.tmdb.saved, null); const r = await put(good); assert.deepEqual(r.j, { source: 'own', end: 'a1a1', fallback: false, refused: false }); assert.ok(!JSON.stringify([(await get()).j, (await a('GET', '/api/auth')).j]).includes(good));
+    await t.own.lib.scan(true); assert.match(item('Series').backdrop, /clean\.jpg/); assert.match(item('Series').logo, /nice\.png/); assert.equal(item('Movie').name, 'The Film'); assert.equal(item('Movie').cast[0].role, 'Her'); const n = asked.length; await t.own.lib.scan(); assert.equal(asked.length, n, 'not looked up again');
+    assert.equal((await put(v4)).j.source, 'own'); assert.equal((await put(null)).j.source, null); t.own.tmdb.env = env; t.own.tmdb.built = v4; assert.equal((await get()).j.source, 'environment'); assert.equal(t.own.tmdb.key, env); t.own.tmdb.env = null; assert.equal((await get()).j.source, 'included'); await put(good); assert.equal(t.own.tmdb.key, good);
+    t.own.db.run("UPDATE meta SET value=? WHERE key='tmdb'", 'd4'.repeat(16)); await assert.rejects(t.own.tmdb.get('/x'), e => !e.message.includes('d4d4') && /not accept/.test(e.message)); assert.equal((await get()).j.refused, true);
+    t.own.db.run('UPDATE sessions SET proof=0'); assert.equal((await put(null)).j.confirm, true); t.own.db.run('UPDATE sessions SET proof=?', Date.now()); const { code } = (await a('POST', '/api/auth/invites', {})).j, m = t.client(); await m('POST', '/api/auth/join', { code, name: 'Bob', password: PW }); assert.equal((await m('GET', '/api/auth/tmdb')).s, 403); assert.equal((await m('PUT', '/api/auth/tmdb', { key: good })).s, 403);
   } finally { await t.end(); }
 });
 

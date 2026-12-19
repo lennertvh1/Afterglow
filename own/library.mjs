@@ -2,6 +2,7 @@
 // Shows come from TVmaze, which needs no key. Movies use TMDB when a key is available.
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { pic } from './tmdb.mjs';
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -107,8 +108,8 @@ export class Library {
   }
   async describe(i) {
     const eps = this.episodes.get(i.id) || [], age = this.now() - (i.described || 0), lost = eps.some(e => !e.described);
-    if (i.described && (i.type !== 'Series' || !i.maze || i.look === LOOK) && age < (i.type === 'Series' && !i.maze ? 1 / 96 : i.status === 'Ended' ? 14 : 1) * 864e5 && !lost) return;
-    if (i.type === 'Series') await this.show(i, eps); else if (this.tmdb) await this.movie(i);
+    if (i.described && !(this.tmdb?.on && !i.viaTmdb && !this.tmdb.state.refused) && (i.type !== 'Series' || !i.maze || i.look === LOOK) && age < (i.type === 'Series' && !i.maze ? 1 / 96 : i.status === 'Ended' ? 14 : 1) * 864e5 && !lost) return;
+    if (i.type === 'Series') await this.show(i, eps); else if (this.tmdb?.on) await this.movie(i);
   }
   async show(i, eps) {
     let id = i.maze; const q = s => this.maze.get(s);
@@ -116,15 +117,17 @@ export class Library {
     const s = await q(`/shows/${id}?embed[]=episodes&embed[]=cast`), pics = await q(`/shows/${id}/images`).catch(() => null) || []; if (!s) return;
     const url = (type, best) => pics.filter(p => p.type === type).sort(best)[0]?.resolutions?.original?.url, wide = p => p.resolutions?.original?.width || 0;
     const listed = s._embedded?.episodes || [], byNo = new Map(listed.map(e => [`${e.season}x${e.number}`, e]));
-    this.put({ ...i, name: s.name, maze: s.id, look: LOOK, ids: { tvdb: s.externals?.thetvdb || null, imdb: s.externals?.imdb || null }, year: Number(s.premiered?.slice(0, 4)) || i.year, ended: s.ended, status: s.status === 'Ended' ? 'Ended' : 'Continuing', overview: strip(s.summary), genres: s.genres || [], rating: s.rating?.average || null, studio: s.webChannel?.name || s.network?.name || null, poster: s.image?.original || url('poster', (a, b) => b.main - a.main) || null, logo: url('typography', (a, b) => b.main - a.main || wide(b) - wide(a)), // A scene from the first episode never has a title or an air date printed on it; promotional pictures often do.
-      backdrop: eps.map(e => byNo.get(`${e.season}x${e.episode}`)).find((m, n) => m?.image?.original && eps[n].season > 0)?.image.original || url('background', (a, b) => (wide(b) >= 1900) - (wide(a) >= 1900) || b.main - a.main || Math.min(wide(b), 3840) - Math.min(wide(a), 3840)) || null, described: this.now(),
+    this.put({ ...i, name: s.name, maze: s.id, look: LOOK, viaTmdb: false, ids: { tvdb: s.externals?.thetvdb || null, imdb: s.externals?.imdb || null }, year: Number(s.premiered?.slice(0, 4)) || i.year, ended: s.ended, status: s.status === 'Ended' ? 'Ended' : 'Continuing', overview: strip(s.summary), genres: s.genres || [], rating: s.rating?.average || null, studio: s.webChannel?.name || s.network?.name || null, poster: s.image?.original || url('poster', (a, b) => b.main - a.main) || null, logo: i.logo?.includes('image.tmdb.org') ? i.logo : null, // A scene from the first episode never has a title or an air date printed on it; promotional pictures often do.
+      backdrop: i.viaTmdb && i.backdrop?.includes('image.tmdb.org') ? i.backdrop : eps.map(e => byNo.get(`${e.season}x${e.episode}`)).find((m, n) => m?.image?.original && eps[n].season > 0)?.image.original || url('background', (a, b) => (wide(b) >= 1900) - (wide(a) >= 1900) || b.main - a.main || Math.min(wide(b), 3840) - Math.min(wide(a), 3840)) || null, described: this.now(),
       cast: (s._embedded?.cast || []).slice(0, 24).map(c => ({ id: idOf(`person:${c.person.id}`), name: c.person.name, role: c.character?.name || '', image: c.person.image?.original || c.character?.image?.original || null })) });
     for (const e of eps) { const m = byNo.get(`${e.season}x${e.episode}`); this.put({ ...e, described: this.now(), ...(m ? { name: m.name, overview: strip(m.summary), still: m.image?.original || null, aired: m.airstamp || m.airdate || null, rating: m.rating?.average || null } : {}) }); }
+    // Better artwork when there is a TMDB key. Without it everything else still works.
+    if (this.tmdb?.on) { const x = this.items.get(i.id), tid = x.tmdbId || await this.tmdb.show(x.ids, x.name, x.year), a = tid ? await this.tmdb.art('tv', tid) : null; this.put({ ...this.items.get(i.id), tmdbId: tid, viaTmdb: true, ...(a ? { backdrop: a.backdrops[0] || x.backdrop, logo: await this.tmdb.logo(a.logos) } : {}) }); }
   }
   async movie(i) {
-    const get = async (p, q = {}) => { const r = await fetch(`https://api.themoviedb.org/3${p}?${new URLSearchParams({ api_key: this.tmdb, ...q })}`, { signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error(`TMDB returned status ${r.status}`); return r.json(); }, pic = (p, s = 'original') => p ? `https://image.tmdb.org/t/p/${s}${p}` : null;
-    const hit = i.tmdbId ? { id: i.tmdbId } : (await get('/search/movie', { query: i.fileName || i.name, ...(i.year ? { year: i.year } : {}) })).results?.[0]; if (!hit) return this.put({ ...i, described: this.now() });
-    const m = await get(`/movie/${hit.id}`, { append_to_response: 'credits,external_ids' });
-    this.put({ ...i, name: m.title, tmdbId: m.id, ids: { tmdb: m.id, imdb: m.external_ids?.imdb_id }, year: Number(m.release_date?.slice(0, 4)) || i.year, overview: m.overview, genres: (m.genres || []).map(g => g.name), rating: m.vote_average || null, studio: m.production_companies?.[0]?.name || null, poster: pic(m.poster_path), backdrop: pic(m.backdrop_path), director: m.credits?.crew?.filter(c => c.job === 'Director').map(c => c.name), writer: m.credits?.crew?.filter(c => /Screenplay|Writer/.test(c.job)).map(c => c.name), described: this.now(), cast: (m.credits?.cast || []).slice(0, 24).map(c => ({ id: idOf(`tmdb:${c.id}`), name: c.name, role: c.character, image: pic(c.profile_path) })) });
+    const get = (p, q) => this.tmdb.get(p, q);
+    const hit = i.tmdbId ? { id: i.tmdbId } : (await get('/search/movie', { query: i.fileName || i.name, ...(i.year ? { year: i.year } : {}) }))?.results?.[0]; if (!hit) return this.put({ ...i, viaTmdb: true, described: this.now() });
+    const m = await get(`/movie/${hit.id}`, { append_to_response: 'credits,external_ids' }); if (!m) return; const a = await this.tmdb.art('movie', hit.id);
+    this.put({ ...i, name: m.title, tmdbId: m.id, ids: { tmdb: m.id, imdb: m.external_ids?.imdb_id }, year: Number(m.release_date?.slice(0, 4)) || i.year, overview: m.overview, genres: (m.genres || []).map(g => g.name), rating: m.vote_average || null, studio: m.production_companies?.[0]?.name || null, poster: pic(m.poster_path), backdrop: a.backdrops[0] || pic(m.backdrop_path), logo: await this.tmdb.logo(a.logos), viaTmdb: true, director: m.credits?.crew?.filter(c => c.job === 'Director').map(c => c.name), writer: m.credits?.crew?.filter(c => /Screenplay|Writer/.test(c.job)).map(c => c.name), described: this.now(), cast: (m.credits?.cast || []).slice(0, 24).map(c => ({ id: idOf(`tmdb:${c.id}`), name: c.name, role: c.character, image: pic(c.profile_path) })) });
   }
 }

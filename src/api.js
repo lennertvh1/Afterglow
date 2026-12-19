@@ -109,5 +109,6 @@ export const still = (i, w = 560) => {
   if (i.Type === 'Episode') return i.ImageTags?.Primary ? img(i.Id, 'Primary', i.ImageTags.Primary, w) : backdrop(i, w);
   return i.ImageTags?.Thumb ? img(i.Id, 'Thumb', i.ImageTags.Thumb, w) : backdrop(i, w);
 };
+export const logo = i => i.ImageTags?.Logo ? img(i.Id, 'Logo', i.ImageTags.Logo, 900) : i.ParentLogoImageTag ? img(i.ParentLogoItemId, 'Logo', i.ParentLogoImageTag, 900) : null;
 export const face = (p, w = 200) => p.PrimaryImageTag ? img(p.Id, 'Primary', p.PrimaryImageTag, w) : null;
 export const avatar = u => u.tag ? `/jf/UserImage?userId=${u.id}&tag=${u.tag}` : null;
