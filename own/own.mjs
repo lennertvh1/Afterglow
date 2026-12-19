@@ -46,6 +46,7 @@ export class Own {
     const attempt = async f => { try { return enter(await f()); } catch (e) { if (e.status === 401) this.activity()?.add(null, 'denied', { device: ctx.device, ip: ctx.ip }); throw e; } };
     let s = this.session(req, ctx); const again = () => json(res, 200, this.state(this.session(req, ctx), ctx));
     if (p === '' && m === 'GET') return json(res, 200, this.state(s, ctx));
+    if (p === '/setup/check' && m === 'POST') { A.checkSetup((await body(req)).code); return json(res, 200, { ok: true }); }
     if (p === '/setup' && m === 'POST') { const b = await body(req); return attempt(() => A.setup(b, ctx)); }
     if (p === '/signin' && m === 'POST') { const b = await body(req); return attempt(() => A.signIn(b, ctx)); }
     if (p === '/join' && m === 'POST') { const b = await body(req); return attempt(() => A.join(b, ctx)); }

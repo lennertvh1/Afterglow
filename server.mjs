@@ -279,7 +279,7 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     if (!e.status) console.error(e);
     if (res.headersSent) return res.destroy();
-    json(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the server.', ...(e.pin && { pin: true }), ...(e.confirm && { confirm: true }) });
+    json(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the server.', ...(e.wait && { wait: e.wait }), ...(e.pin && { pin: true }), ...(e.confirm && { confirm: true }) });
   }
 });
 server.requestTimeout = 0;

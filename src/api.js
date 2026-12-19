@@ -39,7 +39,7 @@ async function request(url, { method = 'GET', body, token = current?.token, app,
   if (r.status === 401 && token && token === current?.token) { session.drop(current.id); throw new Error('Your session has expired. Sign in again.'); }
   if (!r.ok) {
     const x = await r.json().catch(() => null);
-    throw Object.assign(new Error(x?.error || `The server returned an error (${r.status}).`), { status: r.status, pin: x?.pin, confirm: x?.confirm });
+    throw Object.assign(new Error(x?.error || `The server returned an error (${r.status}).`), { status: r.status, pin: x?.pin, confirm: x?.confirm, wait: x?.wait });
   }
   if (r.status === 204) return null;
   const t = await r.text();

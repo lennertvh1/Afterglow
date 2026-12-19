@@ -31,7 +31,7 @@ export class Auth {
   get needsSetup() { return !this.db.get('SELECT 1 FROM accounts LIMIT 1'); }
 
   // Five free attempts per name and per address, then a wait that doubles each time, up to 15 minutes.
-  guard(...keys) { const t = this.now(); for (const k of keys) { const r = this.tries.get(k); if (r && r.until > t) { const s = Math.ceil((r.until - t) / 1000); throw new Refused(429, `Too many attempts. Try again in ${s < 90 ? `${s} seconds` : `${Math.ceil(s / 60)} minutes`}.`); } } }
+  guard(...keys) { const t = this.now(); for (const k of keys) { const r = this.tries.get(k); if (r && r.until > t) { const s = Math.ceil((r.until - t) / 1000); throw new Refused(429, `Too many attempts. Try again in ${s < 90 ? `${s} seconds` : `${Math.ceil(s / 60)} minutes`}.`, { wait: s }); } } }
   miss(...keys) { const t = this.now(); if (this.tries.size > 5000) for (const [k, r] of this.tries) if (t - r.at > 36e5) this.tries.delete(k); for (const k of keys) { const r = this.tries.get(k) || { n: 0 }; if (t - r.at > 36e5) r.n = 0; r.n++; r.at = t; r.until = r.n >= 5 ? t + Math.min(9e5, 2 ** (r.n - 5) * 5000) : 0; this.tries.set(k, r); } }
   clearMisses(...keys) { for (const k of keys) this.tries.delete(k); }
 
@@ -49,11 +49,14 @@ export class Auth {
       this.db.run('INSERT INTO profiles VALUES(?,?,?,?,NULL,?)', newId(), id, n, crypto.randomInt(360), t); return id;
     });
   }
-  async setup({ code, name, password }, ctx) {
+  // Checking early is only a convenience: it counts as a guess like any other, and setup() checks again.
+  checkSetup(code) {
     if (!this.needsSetup) throw new Refused(409, 'Afterglow is already set up.'); this.guard('setup');
     const a = Buffer.from(sha(String(code ?? '').replace(/\D/g, ''))), b = Buffer.from(sha(this.setupCode));
-    if (!crypto.timingSafeEqual(a, b)) { this.miss('setup'); throw new Refused(403, 'That setup code is not right. You can find it in the log of the Afterglow container.'); }
-    const id = await this.create({ name, password, role: 'owner' }); this.setupCode = null; return this.open(id, ctx);
+    if (!crypto.timingSafeEqual(a, b)) { this.miss('setup'); throw new Refused(403, 'That code is not right. You can find it in the log of the Afterglow container.'); }
+  }
+  async setup({ code, name, password }, ctx) {
+    this.checkSetup(code); const id = await this.create({ name, password, role: 'owner' }); this.setupCode = null; return this.open(id, ctx);
   }
   async signIn({ name, password }, ctx) {
     const key = String(name ?? '').normalize('NFKC').trim().toLowerCase().slice(0, 64), keys = [`name:${key}`, `ip:${ctx.ip}`]; this.guard(...keys);

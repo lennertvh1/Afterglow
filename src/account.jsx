@@ -22,11 +22,35 @@ async function withPasskey() {
   await auth('/passkey/signin', 'POST', { response, ticket }); enter();
 }
 
+// One box per digit. Underneath is a single normal field, so pasting, backspace and screen readers just work.
+const LEN = 8;
+function CodeBoxes({ onRight }) {
+  const ref = useRef(), [v, setV] = useState(''), [state, setState] = useState('idle'), [err, setErr] = useState(null), [wait, setWait] = useState(0), [focus, setFocus] = useState(false);
+  useEffect(() => { if (state === 'idle' && !wait) ref.current.focus(); }, [state, wait]);
+  useEffect(() => { if (!wait) return; const t = setTimeout(() => { setWait(wait - 1); if (wait === 1) setErr(null); }, 1000); return () => clearTimeout(t); }, [wait]);
+  const check = async code => {
+    setState('busy'); setErr(null);
+    try { await auth('/setup/check', 'POST', { code }); setState('right'); setTimeout(() => onRight(code), 650); }
+    catch (e) { setState('wrong'); setErr(e.message); setTimeout(() => { setV(''); setState('idle'); setWait(e.wait || 0); }, 600); }
+  };
+  const input = e => { const d = e.currentTarget.value.replace(/\D/g, '').slice(0, LEN); e.currentTarget.value = d; setV(d); if (d) setErr(null); if (d.length === LEN) check(d); };
+  const end = e => { const n = e.currentTarget.value.length; if (e.currentTarget.selectionStart !== n) e.currentTarget.setSelectionRange(n, n); }, off = state !== 'idle' || wait > 0;
+  return <><div class="code" data-state={state} data-off={wait > 0}>
+    <input ref={ref} value={v} onInput={input} onSelect={end} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} readOnly={state !== 'idle'} disabled={wait > 0} inputMode="numeric" autoComplete="off" spellcheck={false} aria-label={`Setup code, ${LEN} digits`} aria-invalid={state === 'wrong'} aria-describedby="code-status" />
+    <div aria-hidden="true">{[...Array(LEN)].map((_, n) => <i key={n} data-on={focus && !off && n === v.length} data-full={n < v.length}>{v[n]}</i>)}</div></div>
+    <p id="code-status" class={err && !wait ? 'error' : 'quiet'} role="status">{state === 'busy' ? 'Checking' : state === 'right' ? 'That’s the one' : wait ? `Too many attempts. Try again in ${wait < 90 ? `${wait} ${wait === 1 ? 'second' : 'seconds'}` : `${Math.ceil(wait / 60)} minutes`}.` : err || 'It is checked when you enter the last digit.'}</p></>;
+}
+function Setup() {
+  const [code, setCode] = useState(null);
+  if (!code) return <div class="first"><h1>Welcome to Afterglow</h1><p class="quiet">Enter the setup code from the log of the Afterglow container. That way only someone with access to the server can set it up.</p><CodeBoxes onRight={setCode} /></div>;
+  return <Form title="Create your account" text="You will be the owner: you choose the folders and invite other people." action="Create account" busyText="Creating account" onDo={async f => { same(f); try { await auth('/setup', 'POST', { ...f, code }); } catch (e) { if (e.status === 403) { setCode(null); toast(e.message); return; } throw e; } enter(); }}>
+    <Field label="Name" name="name" autoComplete="username" autoCapitalize="none" maxLength="32" autoFocus /><NewPassword /></Form>;
+}
+
 export function Gate({ path }) {
   const s = own.state, code = path === '/join' ? location.hash.slice(1) : ''; const [err, setErr] = useState(null);
   useEffect(() => { document.title = s.account ? 'Who’s watching? | Afterglow' : 'Afterglow'; }, [s.account]);
-  const inner = s.setup ? <Form title="Welcome to Afterglow" text="Create the owner account. The setup code is in the log of the Afterglow container, so only someone with access to the server can do this." action="Create account" busyText="Creating account" onDo={async f => { same(f); await auth('/setup', 'POST', f); enter(); }}>
-    <Field label="Setup code" name="code" inputMode="numeric" autoComplete="off" autoFocus /><Field label="Name" name="name" autoComplete="username" autoCapitalize="none" maxLength="32" /><NewPassword /></Form>
+  const inner = s.setup ? <Setup />
     : code ? <Form title="Join Afterglow" text="You have been invited. Choose a name and a password for your own account." action="Create account" busyText="Creating account" onDo={async f => { same(f); await auth('/join', 'POST', { ...f, code }); enter(); }}>
       <Field label="Name" name="name" autoComplete="username" autoCapitalize="none" maxLength="32" autoFocus /><NewPassword /></Form>
     : !s.account ? <Form title="Sign in" action="Sign in" busyText="Signing in" onDo={async f => { await auth('/signin', 'POST', f); enter(); }} extra={s.passkeys && window.PublicKeyCredential && <button type="button" class="btn" onClick={() => withPasskey().catch(e => setErr(e.message))}><Icon n="key" />Use a passkey</button>}>

@@ -40,7 +40,9 @@ test('accounts, profiles and sessions hold up', async () => {
     assert.equal((await a('GET', '/api/auth')).j.setup, true);
     assert.equal((await x('POST', '/api/auth/setup', { code: '1', name: 'x', password: PW })).s, 403);
     assert.equal((await a('POST', '/api/auth/setup', { code: t.code(), name: 'Anna', password: 'short' })).s, 400);
-    const made = await a('POST', '/api/auth/setup', { code: t.code(), name: 'Anna', password: PW }); assert.equal(made.s, 200); assert.equal(made.j.profile.name, 'Anna');
+    // Checking the code alone gives nothing away: no session, and it still has to be sent for the account.
+    const c = await x('POST', '/api/auth/setup/check', { code: t.code() }); assert.deepEqual([c.s, c.j, x.raw], [200, { ok: true }, undefined]); assert.equal((await x('POST', '/api/auth/setup', { name: 'Eve', password: PW })).s, 403);
+    const made = await a('POST', '/api/auth/setup', { code: t.code(), name: 'Anna', password: PW }); assert.equal(made.s, 200); assert.equal((await x('POST', '/api/auth/setup/check', { code: t.code() })).s, 409); assert.equal(made.j.profile.name, 'Anna');
     assert.match(a.raw, /HttpOnly/); assert.match(a.raw, /SameSite=Strict/);
     assert.equal((await x('POST', '/api/auth/setup', { code: t.code(), name: 'Evil', password: PW })).s, 409);
     const stored = t.own.db.get('SELECT * FROM accounts'); assert.match(stored.password, /^\$argon2id\$v=19\$m=65536,t=3/);
@@ -67,6 +69,16 @@ test('accounts, profiles and sessions hold up', async () => {
     // Passkeys only on https, and the cookie is locked to the site there.
     assert.equal((await a('POST', '/api/auth/passkey/options', {})).s, 400);
     await a('POST', '/api/auth/signout', {}); assert.equal((await a('GET', '/api/auth')).j.account, null);
+  } finally { await t.end(); }
+});
+
+test('guessing the setup code is slowed down, also when mixing both ways in', async () => {
+  const t = await rig(), x = t.client(), y = t.client();
+  try {
+    for (let i = 0; i < 3; i++) assert.equal((await x('POST', '/api/auth/setup/check', { code: '00000000' })).s, 403);
+    for (let i = 0; i < 2; i++) assert.equal((await y('POST', '/api/auth/setup', { code: '00000000', name: 'Eve', password: PW })).s, 403);
+    assert.equal((await y('POST', '/api/auth/setup/check', { code: t.code() })).s, 429); assert.equal((await x('POST', '/api/auth/setup', { code: t.code(), name: 'Eve', password: PW })).s, 429);
+    assert.equal((await x('POST', '/api/auth/setup/check', { code: t.code() }, { origin: 'https://evil.example' })).s, 403);
   } finally { await t.end(); }
 });
 
