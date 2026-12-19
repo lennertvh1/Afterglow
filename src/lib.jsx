@@ -81,8 +81,8 @@ export function useRoom(src) {
     tone(src).then(t => {
       if (!on) return; const s = document.documentElement.style;
       const cur = parseFloat(s.getPropertyValue('--h')) || 50;
-      s.setProperty('--h', cur + ((t.h - cur + 540) % 360) - 180); // shortest way around the colour wheel
-      s.setProperty('--k', t.k);
+      const h = cur + ((t.h - cur + 540) % 360) - 180; // shortest way around the colour wheel
+      s.setProperty('--h', h); s.setProperty('--k', t.k); prefs.set('tone', { h: ((h % 360) + 360) % 360, k: t.k });
     }).catch(() => {});
     return () => { on = false; };
   }, [src]);
