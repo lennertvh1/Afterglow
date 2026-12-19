@@ -58,6 +58,7 @@ async function* walk(root, rel = '', depth = 0) {
   for (const d of list.sort((a, b) => a.name.localeCompare(b.name))) { if (SKIP.test(d.name) && !(depth === 0 && d.isDirectory() && !d.name.startsWith('.') && !/^[@#]/.test(d.name))) continue; const r = rel ? `${rel}/${d.name}` : d.name; if (d.isDirectory()) { if (depth < 5) yield* walk(root, r, depth + 1); } else if (d.isFile() && (VIDEO.test(d.name) || SUBS.test(d.name))) yield r; }
 }
 
+const LOOK = 2; // raise this to look up every show again after a change in how artwork is chosen
 export class Library {
   constructor(db, { maze, roots, tmdb = null, now = Date.now, log = console.log, probeFile = probe }) { Object.assign(this, { db, maze, roots, tmdb, now, log, probeFile }); this.items = new Map(); this.state = { running: false, done: 0, total: 0, at: null, error: null }; for (const r of db.all('SELECT * FROM items')) this.items.set(r.id, { ...JSON.parse(r.data), id: r.id, type: r.type, series: r.series, path: r.path, size: r.size, mtime: r.mtime, added: r.added }); this.index(); }
   // Own choice of artwork goes before what was found.
@@ -106,7 +107,7 @@ export class Library {
   }
   async describe(i) {
     const eps = this.episodes.get(i.id) || [], age = this.now() - (i.described || 0), lost = eps.some(e => !e.described);
-    if (i.described && age < (i.type === 'Series' && !i.maze ? 1 / 96 : i.status === 'Ended' ? 14 : 1) * 864e5 && !lost) return;
+    if (i.described && (i.type !== 'Series' || !i.maze || i.look === LOOK) && age < (i.type === 'Series' && !i.maze ? 1 / 96 : i.status === 'Ended' ? 14 : 1) * 864e5 && !lost) return;
     if (i.type === 'Series') await this.show(i, eps); else if (this.tmdb) await this.movie(i);
   }
   async show(i, eps) {
@@ -115,7 +116,8 @@ export class Library {
     const s = await q(`/shows/${id}?embed[]=episodes&embed[]=cast`), pics = await q(`/shows/${id}/images`).catch(() => null) || []; if (!s) return;
     const url = (type, best) => pics.filter(p => p.type === type).sort(best)[0]?.resolutions?.original?.url, wide = p => p.resolutions?.original?.width || 0;
     const listed = s._embedded?.episodes || [], byNo = new Map(listed.map(e => [`${e.season}x${e.number}`, e]));
-    this.put({ ...i, name: s.name, maze: s.id, ids: { tvdb: s.externals?.thetvdb || null, imdb: s.externals?.imdb || null }, year: Number(s.premiered?.slice(0, 4)) || i.year, ended: s.ended, status: s.status === 'Ended' ? 'Ended' : 'Continuing', overview: strip(s.summary), genres: s.genres || [], rating: s.rating?.average || null, studio: s.webChannel?.name || s.network?.name || null, poster: s.image?.original || url('poster', (a, b) => b.main - a.main) || null, logo: url('typography', (a, b) => b.main - a.main || wide(b) - wide(a)), backdrop: url('background', (a, b) => (wide(b) >= 1900) - (wide(a) >= 1900) || b.main - a.main || Math.min(wide(b), 3840) - Math.min(wide(a), 3840)) || null, described: this.now(),
+    this.put({ ...i, name: s.name, maze: s.id, look: LOOK, ids: { tvdb: s.externals?.thetvdb || null, imdb: s.externals?.imdb || null }, year: Number(s.premiered?.slice(0, 4)) || i.year, ended: s.ended, status: s.status === 'Ended' ? 'Ended' : 'Continuing', overview: strip(s.summary), genres: s.genres || [], rating: s.rating?.average || null, studio: s.webChannel?.name || s.network?.name || null, poster: s.image?.original || url('poster', (a, b) => b.main - a.main) || null, logo: url('typography', (a, b) => b.main - a.main || wide(b) - wide(a)), // A scene from the first episode never has a title or an air date printed on it; promotional pictures often do.
+      backdrop: eps.map(e => byNo.get(`${e.season}x${e.episode}`)).find((m, n) => m?.image?.original && eps[n].season > 0)?.image.original || url('background', (a, b) => (wide(b) >= 1900) - (wide(a) >= 1900) || b.main - a.main || Math.min(wide(b), 3840) - Math.min(wide(a), 3840)) || null, described: this.now(),
       cast: (s._embedded?.cast || []).slice(0, 24).map(c => ({ id: idOf(`person:${c.person.id}`), name: c.person.name, role: c.character?.name || '', image: c.person.image?.original || c.character?.image?.original || null })) });
     for (const e of eps) { const m = byNo.get(`${e.season}x${e.episode}`); this.put({ ...e, described: this.now(), ...(m ? { name: m.name, overview: strip(m.summary), still: m.image?.original || null, aired: m.airstamp || m.airdate || null, rating: m.rating?.average || null } : {}) }); }
   }
