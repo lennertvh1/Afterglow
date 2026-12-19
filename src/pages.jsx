@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, avatar, backdrop, face, logo, login, logout, peek, poster, put, session, still } from './api.js';
 import { castMenu, useCast } from './cast.jsx';
-import { A, Icon, Problem, addDays, airDay, back, cap, code, dayLong, dayShort, epCode, go, hm, iso, left, menuAt, menuOn, monthShort, monthYear, progress, relDay, runtime, toast, until, useData, useRoom } from './lib.jsx';
+import { A, Icon, Mark, Problem, addDays, airDay, back, cap, code, dayLong, dayShort, epCode, go, hm, iso, left, menuAt, menuOn, monthShort, monthYear, progress, relDay, runtime, toast, until, useData, useRoom } from './lib.jsx';
 
 const href = i => i.Type === 'Episode' ? `/title/${i.SeriesId || i.Id}` : `/title/${i.Id}`;
 const watch = i => `/watch/${i.Id}`;
@@ -271,7 +271,7 @@ export function Door({ switching }) {
   useEffect(() => { document.title = 'Who’s watching? | Afterglow'; }, []);
   const pick = a => { session.use(a.id); go('/', true); };
   const submit = async e => { e.preventDefault(); setBusy(true); setErr(null); try { await login(name.trim(), pw); go('/', true); } catch (x) { setErr(x.message); setBusy(false); } };
-  return <main class="door"><div class="lobby panel" data-form={form}>
+  return <main class="door"><div class="lobby panel" data-form={form}><Mark s={64} />
     {!form ? <><h1>Who’s watching?</h1><div class="people">{acc.map(a => <button key={a.id} onClick={() => pick(a)}><Face u={a} /><span>{a.name}</span></button>)}<button onClick={() => setForm(true)}><span class="face add"><Icon n="plus" s={40} /></span><span>Someone else</span></button></div>{switching && session.user && <button class="btn" onClick={async () => { await logout(); }}>Sign {session.user.name} out on this device</button>}</> :
       <form onSubmit={submit}><h1>{acc.length ? 'Add someone' : 'Welcome to Afterglow'}</h1><p class="quiet">Sign in with your Jellyfin account.</p>
         <label class="field"><span>Name</span><input required autoFocus autoComplete="username" autoCapitalize="none" value={name} onInput={e => setName(e.target.value)} /></label>

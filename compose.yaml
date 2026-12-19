@@ -1,6 +1,6 @@
 services:
   afterglow:
-    build: .
+    image: ghcr.io/lennertvh1/afterglow:latest
     container_name: afterglow
     restart: unless-stopped
     network_mode: host # needed to find TVs on the network; the app uses port 8420

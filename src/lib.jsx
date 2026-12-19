@@ -125,6 +125,9 @@ const P = {
 };
 export const Icon = ({ n, s = 22 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">{P[n]}</svg>;
 
+// --- Logo: a play button whose light lingers ---
+export const Mark = ({ s = 30 }) => <svg class="mark" width={s * 1.23} height={s} viewBox="95 130 310 252" aria-hidden="true"><path d="M165.1 171.5A40.0 40.0 0 0 1 225.2 136.9L370.5 221.4A40.0 40.0 0 0 1 370.5 290.6L225.2 375.1A40.0 40.0 0 0 1 165.1 340.5z" fill="#7d3480"/><path d="M129.1 187.1A34.0 34.0 0 0 1 180.1 157.7L298.7 226.6A34.0 34.0 0 0 1 298.7 285.4L180.1 354.3A34.0 34.0 0 0 1 129.1 324.9z" fill="#ff7a59"/><path d="M95.1 204.7A28.0 28.0 0 0 1 137.1 180.5L225.4 231.8A28.0 28.0 0 0 1 225.4 280.2L137.1 331.5A28.0 28.0 0 0 1 95.1 307.3z" fill="#fff1e2"/></svg>;
+
 // --- Messages ---
 let toastSet = () => {}, toastT;
 export const toast = (text, undo) => { toastSet({ text, undo }); clearTimeout(toastT); toastT = setTimeout(() => toastSet(null), undo ? 8000 : 4000); };

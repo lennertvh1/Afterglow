@@ -1,13 +1,17 @@
-# Afterglow
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo-light.svg" alt="Afterglow" width="360"></picture></h1>
 
 Your own interface for movies and shows, with an episode calendar and multiple users.
 Jellyfin provides the files, accounts and streaming behind the scenes.
 
 ## Getting started
 
-1. Set `JELLYFIN_URL` in `compose.yaml` to the address of your Jellyfin server (10.11 or newer).
-2. Run `docker compose up -d --build`.
+You need a Jellyfin server, version 10.11 or newer.
+
+1. Download [`compose.yaml`](compose.yaml) and set `JELLYFIN_URL` to the address of your Jellyfin server.
+2. Run `docker compose up -d`.
 3. Open `http://your-server:8420` and sign in with your Jellyfin account.
+
+The image is available for amd64 and arm64. To update: `docker compose pull && docker compose up -d`.
 
 ## Good to know
 
