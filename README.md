@@ -26,3 +26,7 @@ The image is available for amd64 and arm64. To update: `docker compose pull && d
 `npm ci`, `npm run build`, `npm test`, then `JELLYFIN_URL=... npm start`.
 
 Player keys: space (pause), arrows (seek, volume), F (full screen), M (mute), N (next episode), Esc (back).
+
+## License
+
+[MIT](LICENSE). Afterglow also includes [Preact](https://preactjs.com) (MIT), [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0) and the [Funnel](https://github.com/Dicotype/Funnel) typefaces (SIL Open Font License 1.1). Afterglow is not affiliated with the Jellyfin project.
