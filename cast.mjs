@@ -178,7 +178,9 @@ export class Session {
   }
   report(kind) {
     if (!this.item || kind === '/Progress' && this.state === 'LOADING') return Promise.resolve();
-    return this.io.call(this.user.token, `/Sessions/Playing${kind}`, { method: 'POST', body: { ItemId: this.item.Id, MediaSourceId: this.src.Id, PlaySessionId: this.play.PlaySessionId, PositionTicks: Math.round(this.now * TICKS), IsPaused: this.state === 'PAUSED', IsMuted: this.muted, VolumeLevel: Math.round((this.volume ?? 1) * 100), AudioStreamIndex: this.sel.audio, SubtitleStreamIndex: this.sel.sub, PlayMethod: this.method, CanSeek: true, RepeatMode: 'RepeatNone' } }).catch(() => {});
+    const body = { ItemId: this.item.Id, MediaSourceId: this.src.Id, PlaySessionId: this.play.PlaySessionId, PositionTicks: Math.round(this.now * TICKS), IsPaused: this.state === 'PAUSED', IsMuted: this.muted, VolumeLevel: Math.round((this.volume ?? 1) * 100), AudioStreamIndex: this.sel.audio, SubtitleStreamIndex: this.sel.sub, PlayMethod: this.method, CanSeek: true, RepeatMode: 'RepeatNone' };
+    this.io.seen?.(this.user, kind, body, this.dev.name);
+    return this.io.call(this.user.token, `/Sessions/Playing${kind}`, { method: 'POST', body }).catch(() => {});
   }
   async control(action, value) {
     const m = o => this.chan.media({ ...o, mediaSessionId: this.mediaId });

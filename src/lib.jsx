@@ -112,6 +112,7 @@ export const left = i => { const r = i.RunTimeTicks - (i.UserData?.PlaybackPosit
 // --- Icons ---
 const P = {
   users: <><circle cx="9" cy="8.5" r="3.5" /><path d="M3 19.5c.6-3.6 3-5.5 6-5.5s5.4 1.9 6 5.5M15.5 5.3a3.5 3.5 0 0 1 0 6.4M18 14.6c1.6.9 2.6 2.5 3 4.9" /></>,
+  clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>, key: <><circle cx="8" cy="12" r="4" /><path d="M12 12h8.5v3M17 12v2.5" /></>,
   cast: <path d="M3.5 8V5.5h17v13H14M3.5 12a6.5 6.5 0 0 1 6.5 6.5M3.5 15.5a3 3 0 0 1 3 3M3.6 18.5h.01" />,
   more: <path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3.4" />, list: <path d="M4 7h10M4 12h10M4 17h6M16 15.5l2 2 3.5-4" />, info: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></>, undo: <path d="M8.5 5 4 9.5 8.5 14M4.5 9.5H14a5 5 0 0 1 0 10h-3" />,
   star: <path d="m12 4 2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.7-5 2.7 1.1-5.5L4 9.7 9.6 9z" fill="currentColor" />,

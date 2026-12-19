@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JsonFile, TvMaze, buildCalendar } from './tv.mjs';
 import { Session, device, discover, sessionFor, stopAll } from './cast.mjs';
+import { Activity, browserName } from './activity.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8420);
@@ -20,6 +21,7 @@ const follows = await new JsonFile(path.join(DATA, 'follows.json'), {}).load();
 const settings = await new JsonFile(path.join(DATA, 'settings.json'), {}).load();
 const maze = new TvMaze(path.join(DATA, 'tv-cache.json'), { base: process.env.TVMAZE_URL || undefined });
 await maze.load();
+const activity = new Activity(await new JsonFile(path.join(DATA, 'activity.json'), { list: [] }).load(), (u, id) => jf(u.token, `/Items/${encodeURIComponent(id)}?userId=${u.id}`));
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const CSP = "default-src 'self'; img-src 'self' data: blob: https://static.tvmaze.com; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
@@ -32,12 +34,15 @@ const json = (res, status, body) => {
 
 // --- Proxy to Jellyfin ----------------------------------------------------
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'cookie']);
-function proxy(req, res, url) {
+// opts.body: already read request body. opts.done(status, response): called afterwards, for the activity log.
+function proxy(req, res, url, opts = {}) {
   const headers = {};
   for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) headers[k] = v;
   headers.host = JELLYFIN.host;
   if (req.headers['transfer-encoding']) headers['transfer-encoding'] = req.headers['transfer-encoding'];
   headers['x-forwarded-for'] = [req.headers['x-forwarded-for'], req.socket.remoteAddress].filter(Boolean).join(', ');
+  if (opts.body) { headers['content-length'] = opts.body.length; delete headers['transfer-encoding']; }
+  if (opts.tap) delete headers['accept-encoding'];
   const up = client.request({
     protocol: JELLYFIN.protocol, hostname: JELLYFIN.hostname, port: JELLYFIN.port || undefined, agent,
     method: req.method, path: basePath + url.pathname.slice(3) + url.search, headers,
@@ -46,6 +51,7 @@ function proxy(req, res, url) {
     for (const [k, v] of Object.entries(r.headers)) if (!HOP.has(k) && k !== 'set-cookie') out[k] = v;
     res.writeHead(r.statusCode, out);
     r.pipe(res);
+    if (opts.done) { const parts = []; let n = 0; r.on('data', c => { if (opts.tap && (n += c.length) < 262144) parts.push(c); }); r.on('end', () => Promise.resolve(opts.done(r.statusCode, Buffer.concat(parts))).catch(() => {})); }
     r.on('error', () => res.destroy());
   });
   up.on('error', e => {
@@ -55,7 +61,7 @@ function proxy(req, res, url) {
     json(res, 502, { error: 'Jellyfin cannot be reached.' });
   });
   res.on('close', () => up.destroy());
-  req.pipe(up);
+  if (opts.body) up.end(opts.body); else req.pipe(up);
 }
 
 async function jf(token, p, { method = 'GET', body } = {}) {
@@ -72,7 +78,7 @@ async function jf(token, p, { method = 'GET', body } = {}) {
 
 // --- Casting: the server talks to the TV, the browser is the remote ---
 const castIo = {
-  port: PORT, call: jf,
+  port: PORT, call: jf, seen: (user, kind, body, tv) => activity.playback(user, kind, body, tv).catch(() => {}),
   autoplay: id => settings.data[id]?.autoplay !== false,
   directUrl: (item, src, play, token) => `/jf/Videos/${item.Id}/stream.${src.Container?.split(',')[0] || 'mp4'}?static=true&mediaSourceId=${src.Id}&playSessionId=${play.PlaySessionId}&deviceId=afterglow-server&ApiKey=${token}`,
   // The next episode keeps the language of the one before; track numbers can differ per file.
@@ -85,17 +91,37 @@ const castIo = {
 
 // --- Who is asking? Every request needs a valid Jellyfin token. ---
 const sessions = new Map();
-async function whoami(req) {
-  const token = (req.headers['x-afterglow-token'] || '').trim();
+const whoami = req => byToken((req.headers['x-afterglow-token'] || '').trim());
+async function byToken(token) {
   if (!/^[A-Za-z0-9]{16,128}$/.test(token)) throw new HttpError(401, 'Sign in first.');
   const hit = sessions.get(token);
   if (hit && Date.now() - hit.at < 60e3) return hit;
   const u = await jf(token, '/Users/Me');
   if (sessions.size > 500) sessions.clear();
-  const s = { at: Date.now(), token, id: u.Id };
+  const s = { at: Date.now(), token, id: u.Id, name: u.Name, admin: !!u.Policy?.IsAdministrator };
   sessions.set(token, s);
   return s;
 }
+// --- Activity: note what passes through, then let it continue unchanged ---
+async function rawBody(req, max = 262144) { const parts = []; let n = 0; for await (const c of req) { if ((n += c.length) > max) throw new HttpError(413, 'Too much data.'); parts.push(c); } return Buffer.concat(parts); }
+const parse = b => { try { return JSON.parse(b.toString('utf8')); } catch { return null; } };
+const address = req => (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+async function watched(req, res, url) {
+  const p = url.pathname.slice(3), who = () => byToken(/Token="([A-Za-z0-9]+)"/.exec(req.headers.authorization || '')?.[1] || ''), device = browserName(req.headers['user-agent']);
+  if (req.method === 'POST' && /^\/Users\/AuthenticateByName$/i.test(p)) {
+    // Only the outcome is kept, never what was typed.
+    return proxy(req, res, url, { tap: true, done: (status, b) => {
+      const u = status === 200 && parse(b)?.User;
+      if (u) activity.add({ id: u.Id, name: u.Name }, 'signin', { device, ip: address(req) }); else if (status === 401) activity.add(null, 'denied', { device, ip: address(req) });
+    } });
+  }
+  const play = req.method === 'POST' && /^\/Sessions\/Playing(\/Progress|\/Stopped)?$/i.exec(p);
+  if (play) { const body = await rawBody(req); return proxy(req, res, url, { body, done: async status => { if (status < 300) await activity.playback(await who(), play[1] || '', parse(body), device); } }); }
+  const mark = (req.method === 'POST' || req.method === 'DELETE') && /^\/User(Favorite|Played)Items\/([A-Za-z0-9-]+)$/i.exec(p);
+  if (mark) return proxy(req, res, url, { done: async status => { if (status < 300) await activity.mark(await who(), mark[1].toLowerCase() === 'favorite' ? 'list' : 'watched', req.method === 'POST', mark[2]); } });
+  proxy(req, res, url);
+}
+
 const libCache = new Map();
 async function librarySeries(u) {
   const c = libCache.get(u.id);
@@ -154,9 +180,20 @@ async function api(req, res, url) {
     } else {
       if (!/^[A-Za-z0-9-]{1,64}$/.test(b.itemId || '')) throw new HttpError(400, 'Invalid data.');
       const d = device(String(b.device)) || (await discover()).find(x => x.id === b.device); if (!d) throw new HttpError(404, 'That TV is not on the network right now.');
-      await Session.start(d, { id: u.id, token: u.token }, castIo, { itemId: b.itemId, at: Math.max(0, Number(b.at) || 0), audio: num(b.audio), sub: num(b.sub) }).catch(e => { throw new HttpError(e.status || 502, e.message); });
+      await Session.start(d, { id: u.id, name: u.name, token: u.token }, castIo, { itemId: b.itemId, at: Math.max(0, Number(b.at) || 0), audio: num(b.audio), sub: num(b.sub) }).catch(e => { throw new HttpError(e.status || 502, e.message); });
     }
     return json(res, 200, sessionFor(u.id)?.view() || null);
+  }
+  if (p === '/activity' && m === 'GET') {
+    const q = url.searchParams, kinds = { watching: ['play'], changes: ['watched', 'list', 'follow'], signins: ['signin', 'denied'] }[q.get('show')];
+    // Everyone sees their own activity; only administrators can look further.
+    const userId = u.admin ? q.get('user') || null : u.id, r = activity.view({ userId, kinds, before: Number(q.get('before')) || 0 });
+    const people = u.admin ? [...new Map(activity.list.filter(e => e.userId).map(e => [e.userId, { id: e.userId, name: e.user }])).values()] : [];
+    return json(res, 200, { ...r, admin: u.admin, people });
+  }
+  if (p === '/activity' && m === 'DELETE') {
+    const all = url.searchParams.get('all') === '1'; if (all && !u.admin) throw new HttpError(403, 'Only an administrator can clear everything.');
+    await activity.clear(all ? null : u.id); return json(res, 200, { ok: true });
   }
   if (p === '/tv/search' && m === 'GET') {
     const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
@@ -174,6 +211,7 @@ async function api(req, res, url) {
     const cur = follows.data[u.id] || [];
     follows.data[u.id] = m === 'PUT' ? [...new Set([...cur, id])].slice(-500) : cur.filter(x => x !== id);
     await follows.save();
+    const show = maze.cachedShow(id)?.show; if (show && cur.includes(id) !== (m === 'PUT')) activity.add(u, 'follow', { on: m === 'PUT', title: show.name, image: show.image });
     return json(res, 200, { followed: m === 'PUT' });
   }
   if (p === '/calendar' && m === 'GET') {
@@ -217,7 +255,7 @@ async function serveStatic(req, res, url) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://afterglow');
-    if (url.pathname.startsWith('/jf/')) return proxy(req, res, url);
+    if (url.pathname.startsWith('/jf/')) return await watched(req, res, url);
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     await serveStatic(req, res, url);
   } catch (e) {
@@ -228,4 +266,4 @@ const server = http.createServer(async (req, res) => {
 });
 server.requestTimeout = 0;
 server.listen(PORT, () => console.log(`Afterglow is running on port ${PORT}, Jellyfin at ${JELLYFIN.origin}${basePath}`));
-for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await Promise.allSettled([stopAll(), follows.save(), settings.save(), maze.cache.save()]); process.exit(0); });
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await Promise.allSettled([stopAll(), activity.flush(), follows.save(), settings.save(), maze.cache.save()]); process.exit(0); });

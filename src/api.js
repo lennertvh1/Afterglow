@@ -80,6 +80,9 @@ export const api = {
   segments: id => jf(`/MediaSegments/${id}`).then(r => r.Items).catch(() => []),
   report: (kind, body, keepalive) => jf(`/Sessions/Playing${kind}`, null, { method: 'POST', body, keepalive }).catch(() => {}),
   calendar: (from, to) => server('/calendar', { from, to }),
+  activity: q => server('/activity', q),
+  clearActivity: all => server('/activity', all ? { all: 1 } : null, { method: 'DELETE' }),
+  serverLog: startIndex => jf('/System/ActivityLog/Entries', { startIndex, limit: 60 }),
   tvSearch: q => server('/tv/search', { q }),
   follow: (id, on) => server(`/follows/${id}`, null, { method: on ? 'PUT' : 'DELETE' }),
 };

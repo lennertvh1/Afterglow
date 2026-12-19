@@ -19,6 +19,7 @@ The image is available for amd64 and arm64. To update: `docker compose pull && d
 - The calendar uses TVmaze (CC BY-SA) and covers shows only, not movie releases.
 - Followed shows are stored in `follows.json` in the `/data` volume.
 - Play on TV: the server finds Chromecast and Android TV devices itself. Both must be on the same network. Without host networking, set `CAST_DEVICES="Living room=192.168.1.20"`.
+- Activity: the log lives in `activity.json` and keeps the last 5,000 entries. Everyone sees their own; Jellyfin administrators can see everyone's.
 - Only expose the app to the internet over https: sign-in details pass through it.
 
 ## Development

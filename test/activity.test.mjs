@@ -1,0 +1,11 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { Activity, browserName } from '../activity.mjs';
+const make = () => { let t = 1e12; const ep = n => ({ Id: `e${n}`, Type: 'Episode', Name: `N${n}`, SeriesId: 's', SeriesName: 'Show', ParentIndexNumber: 1, IndexNumber: n, RunTimeTicks: 600e7 }); const a = new Activity({ data: {}, save: async () => {} }, async (_, id) => ep(+id.slice(1)), () => t); return { a, go: s => { t += s * 1000; } }; };
+const an = { id: 'an', name: 'An' }, bo = { id: 'bo', name: 'Bo' }, at = (s, p) => ({ ItemId: 'e1', PositionTicks: s * 1e7, IsPaused: !!p });
+test('one sitting is one entry, pauses do not count, a restarted stream continues it', async () => {
+  const { a, go } = make(); await a.playback(an, '', at(0), 'TV'); go(10); await a.playback(an, '/Progress', at(10), 'TV'); go(10); await a.playback(an, '/Progress', at(20, 1), 'TV'); go(60); await a.playback(an, '/Progress', at(20), 'TV');
+  assert.equal(a.view({}).live.length, 1); go(10); await a.playback(an, '/Stopped', at(30), 'TV'); go(5); await a.playback(an, '', at(30), 'TV'); go(10); await a.playback(an, '/Stopped', at(40), 'TV');
+  const v = a.view({}); assert.equal(v.live.length, 0); assert.equal(v.entries.length, 1); assert.deepEqual([v.entries[0].watched, v.entries[0].from, v.entries[0].to], [40, 0, 40]);
+});
+test('a quick peek is not logged', async () => { const { a, go } = make(); await a.playback(an, '', at(0), 'TV'); go(6); await a.playback(an, '/Stopped', at(6), 'TV'); assert.equal(a.view({}).entries.length, 0); });
+test('marking many episodes is one line and people only see their own', async () => { const { a, go } = make(); for (const n of [1, 2, 3]) await a.mark(an, 'watched', true, `e${n}`); go(60); await a.mark(bo, 'watched', true, 'e1'); assert.equal(a.view({ userId: 'an' }).entries.length, 1); assert.equal(a.view({ userId: 'an' }).entries[0].count, 3); assert.equal(a.view({}).entries.length, 2); await a.clear('an'); assert.equal(a.view({}).entries.length, 1); });
+test('names browsers', () => { assert.equal(browserName('Mozilla/5.0 (Windows NT 10.0) AppleWebKit Chrome/140.0 Safari/537 Edg/140'), 'Edge on Windows'); assert.equal(browserName('Mozilla/5.0 (iPhone; CPU iPhone OS 19) Version/19 Mobile Safari/604'), 'Safari on iPhone'); });

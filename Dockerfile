@@ -13,7 +13,7 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=8420 DATA_DIR=/data
 COPY --from=build /app/dist ./dist
 COPY --from=build --chown=node:node /data /data
-COPY package.json server.mjs tv.mjs cast.mjs ./
+COPY package.json server.mjs tv.mjs cast.mjs activity.mjs ./
 USER node
 VOLUME /data
 EXPOSE 8420
