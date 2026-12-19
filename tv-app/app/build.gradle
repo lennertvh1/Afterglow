@@ -2,7 +2,7 @@ plugins { id "com.android.application" }
 android {
     namespace "app.afterglow.tv"
     compileSdk 35
-    defaultConfig { applicationId "app.afterglow.tv"; minSdk 23; targetSdk 35; versionCode Integer.parseInt(System.getenv("BUILD_NUMBER") ?: "1"); versionName "0.1." + versionCode }
+    defaultConfig { applicationId "app.afterglow.tv"; minSdk 24; targetSdk 35; versionCode Integer.parseInt(System.getenv("BUILD_NUMBER") ?: "1"); versionName "0.1." + versionCode }
     // A public test key: it only makes updates of the test version install over each other. Never use it for a store.
     signingConfigs { test { storeFile file("test.keystore"); storePassword "afterglow-test"; keyAlias "test"; keyPassword "afterglow-test" } }
     buildTypes {

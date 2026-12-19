@@ -50,7 +50,7 @@ final class Caps {
         if (out.supportsEncoding(C.ENCODING_DTS)) audio.put("dts");
         if (out.supportsEncoding(C.ENCODING_DOLBY_TRUEHD)) audio.put("truehd");
         Display d = a.getWindowManager().getDefaultDisplay();
-        if (Build.VERSION.SDK_INT >= 24 && d.getHdrCapabilities() != null) for (int t : d.getHdrCapabilities().getSupportedHdrTypes()) { if (t == Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION) hdr.put("dv"); if (t == Display.HdrCapabilities.HDR_TYPE_HDR10) hdr.put("hdr10"); if (t == Display.HdrCapabilities.HDR_TYPE_HLG) hdr.put("hlg"); }
+        if (d.getHdrCapabilities() != null) for (int t : d.getHdrCapabilities().getSupportedHdrTypes()) { if (t == Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION) hdr.put("dv"); if (t == Display.HdrCapabilities.HDR_TYPE_HDR10) hdr.put("hdr10"); if (t == Display.HdrCapabilities.HDR_TYPE_HLG) hdr.put("hlg"); }
         try { return new JSONObject().put("video", video).put("audio", audio).put("hdr", hdr).put("tenBit", ten).put("maxWidth", wide); } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 }
