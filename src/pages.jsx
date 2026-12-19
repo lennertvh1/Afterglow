@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, avatar, backdrop, face, logo, login, logout, peek, poster, put, session, still } from './api.js';
+import { api, avatar, backdrop, face, login, logout, peek, poster, put, session, still } from './api.js';
 import { castMenu } from './cast.jsx';
 import { A, Icon, Mark, Problem, addDays, airDay, back, cap, code, dayLong, dayShort, epCode, go, hm, iso, left, menuAt, menuOn, monthShort, monthYear, progress, relDay, runtime, toast, until, useData, useRoom } from './lib.jsx';
 
@@ -63,8 +63,7 @@ function Rail({ title, link, children }) {
     <div class="track" ref={ref} onScroll={measure}>{children}</div></section>;
 }
 
-const Title = ({ i, as: H = 'h1' }) => { const name = i.SeriesName || i.Name, src = logo(i), [ok, setOk] = useState(true); useEffect(() => setOk(true), [src]);
-  return <H class="title">{src && ok ? <img src={src} alt={name} onError={() => setOk(false)} /> : <span class={name.length > 18 ? 'long' : ''}>{name}</span>}</H>; };
+const Title = ({ i, as: H = 'h1' }) => { const name = i.SeriesName || i.Name; return <H class="title"><span class={name.length > 18 ? 'long' : ''}>{name}</span></H>; };
 
 // The stage: sharp artwork in a rounded frame, with the same image blurred all around it.
 function Stage({ i, children, side, detail }) {
