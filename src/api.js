@@ -90,6 +90,8 @@ export const api = {
   clearActivity: all => server('/activity', all ? { all: 1 } : null, { method: 'DELETE' }),
   serverLog: startIndex => jf('/System/ActivityLog/Entries', { startIndex, limit: 60 }),
   tvSearch: q => server('/tv/search', { q }),
+  artwork: id => request(`/api/auth/artwork/${id}`),
+  setArtwork: (id, kind, url) => request(`/api/auth/artwork/${id}`, { method: 'PUT', body: { kind, url } }),
   follow: (id, on) => server(`/follows/${id}`, null, { method: on ? 'PUT' : 'DELETE' }),
 };
 

@@ -28,15 +28,16 @@ export function CaptionLines({ cues, raised, look }) {
   return cues.length > 0 && <div class="caps" data-raised={raised} data-bg={look.subBg} style={captionStyle(look)}>{cues.map((c, n) => <p key={n}><span>{cueText(c)}</span></p>)}</div>;
 }
 
+// One picture out of a sheet with many.
+export function Frame({ info, tile, at, wide = 248 }) {
+  const w = Math.min(wide, innerWidth * .44), h = w * info.Height / info.Width, n = Math.max(0, Math.min(info.ThumbnailCount - 1, Math.floor(at * 1000 / info.Interval))), per = info.TileWidth * info.TileHeight, k = n % per;
+  return <i style={{ width: `${w}px`, height: `${h}px`, backgroundImage: `url("${tile(Math.floor(n / per))}")`, backgroundSize: `${w * info.TileWidth}px auto`, backgroundPosition: `${-(k % info.TileWidth) * w}px ${-Math.floor(k / info.TileWidth) * h}px` }} />;
+}
 export function SeekBar({ pos, dur, buf, dragging, info, tile, onDrag, onSeek }) {
   const ref = useRef(), [hover, setHover] = useState(null), max = dur || 1;
   const width = () => ref.current?.clientWidth || 1, at = dragging ? pos : hover;
   const move = e => { if (e.pointerType !== 'mouse') return; const r = ref.current.getBoundingClientRect(); setHover(Math.max(0, Math.min(1, (e.clientX - r.left - 10.5) / (r.width - 21))) * max); };
-  let pic = null;
-  if (at != null && info) {
-    const w = Math.min(248, innerWidth * .44), h = w * info.Height / info.Width, n = Math.max(0, Math.min(info.ThumbnailCount - 1, Math.floor(at * 1000 / info.Interval))), per = info.TileWidth * info.TileHeight, k = n % per;
-    pic = <i style={{ width: `${w}px`, height: `${h}px`, backgroundImage: `url("${tile(Math.floor(n / per))}")`, backgroundSize: `${w * info.TileWidth}px auto`, backgroundPosition: `${-(k % info.TileWidth) * w}px ${-Math.floor(k / info.TileWidth) * h}px` }} />;
-  }
+  const pic = at != null && info ? <Frame info={info} tile={tile} at={at} /> : null;
   const half = info ? Math.min(124, innerWidth * .22) : 32, x = at == null ? 0 : 10.5 + at / max * (width() - 21);
   return <div class="seek"><span>{clock(pos)}</span><div class="line-wrap" ref={ref} onPointerMove={move} onPointerLeave={() => setHover(null)}>
     {at != null && dur > 0 && <div class="peek" data-pic={!!pic} style={{ left: `${Math.max(half - 40, Math.min(width() - half + 40, x))}px` }}>{pic}<b>{clock(at)}</b></div>}

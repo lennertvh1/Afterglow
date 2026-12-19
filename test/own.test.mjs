@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +13,7 @@ const maze = { get: async u => u.startsWith('/search') ? [{ show: show(1, 'MobLa
 const media = h => ({ duration: 3000, container: 'mp4', bitrate: 1, streams: [{ Type: 'Video', Index: 0, Codec: 'h264', Height: h, BitDepth: 8, VideoRangeType: 'SDR' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] });
 async function rig(files) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ag-')), shows = path.join(dir, 'shows'), movies = path.join(dir, 'movies'); await mkdir(shows); await mkdir(movies);
-  const put = async f => { await mkdir(path.dirname(path.join(dir, f)), { recursive: true }); await writeFile(path.join(dir, f), 'video data 0123456789'); }; for (const f of files || []) await put(f);
+  const put = async f => { await mkdir(path.dirname(path.join(dir, f)), { recursive: true }); await writeFile(path.join(dir, f), 'video data 0123456789'); await utimes(path.join(dir, f), 1e9, 1e9); }; for (const f of files || []) await put(f);
   let code; const own = new Own({ data: dir, folders: { roots: [dir], first: { shows: [shows], movies: [movies] }, preset: true }, maze, deviceName: () => 'Test', activity: () => null, log: s => { code ??= /code: ([\d ]+)/.exec(s)?.[1]; }, probeFile: async f => media(/2160/.test(f) ? 2160 : 1080), publicUrl: 'https://tv.example' });
   const srv = http.createServer(async (q, r) => { const u = new URL(q.url, 'http://x'); try { await (u.pathname.startsWith('/jf/') ? own.http(q, r, u) : own.authApi(q, r, u)); } catch (e) { r.writeHead(e.status || 500).end(JSON.stringify({ error: e.message, pin: e.pin, confirm: e.confirm })); if (!e.status) console.error(e); } });
   await new Promise(ok => srv.listen(0, '127.0.0.1', ok)); const base = `http://127.0.0.1:${srv.address().port}`;
@@ -91,6 +91,16 @@ test('a TV signs in with a code that someone approves', async () => {
     t.own.db.run('UPDATE sessions SET proof=0'); assert.equal((await a('POST', '/api/auth/tv/approve', { code: p.code })).j.confirm, true); await a('POST', '/api/auth/confirm', { password: PW }); assert.equal((await a('POST', '/api/auth/tv/approve', { code: p.code })).s, 200);
     const r = await box('POST', '/api/auth/tv/poll', { token: p.token }); assert.equal(r.j.account.name, 'Anna'); assert.match(box.raw, /HttpOnly/); assert.equal((await box('GET', '/jf/Items')).s, 200); assert.equal((await x('POST', '/api/auth/tv/poll', { token: p.token })).s, 410); assert.equal((await a('POST', '/api/auth/tv/approve', { code: p.code })).s, 404);
     const late = (await box('POST', '/api/auth/tv/start', {})).j; for (const q of t.own.auth.pairs.values()) q.until = 1; assert.equal((await box('POST', '/api/auth/tv/poll', { token: late.token })).s, 410);
+  } finally { await t.end(); }
+});
+
+test('a file that is still being copied waits, and replaced artwork is used', async () => {
+  const t = await rig(['shows/MobLand (2025)/Season 1/MobLand - S01E01.mp4']), a = t.client(), f = path.join(t.dir, 'shows/MobLand (2025)/Season 1/MobLand - S01E02.mp4');
+  try {
+    await a('POST', '/api/auth/setup', { code: t.code(), name: 'Anna', password: PW }); await writeFile(f, 'half'); await t.own.lib.scan(); assert.equal(t.own.lib.early, true); const s = [...t.own.lib.items.values()].find(i => i.type === 'Series'); assert.equal(t.own.lib.episodes.get(s.id).length, 1); await utimes(f, 1e9, 1e9); await t.own.lib.scan(); assert.equal(t.own.lib.episodes.get(s.id).length, 2);
+    const c = (await a('GET', `/api/auth/artwork/${s.id}`)).j; assert.ok(c.backdrop.some(x => x.still)); const put = b => a('PUT', `/api/auth/artwork/${s.id}`, b), tagOf = async () => (await a('GET', `/jf/Items/${s.id}`)).j.BackdropImageTags[0], before = await tagOf();
+    assert.equal((await put({ kind: 'backdrop', url: 'http://10.0.0.1/secret' })).s, 400); assert.equal((await put({ kind: '__proto__', url: null })).s, 400); assert.equal((await put({ kind: 'backdrop', url: c.backdrop.at(-1).url })).s, 200); const mine = await tagOf(); assert.notEqual(mine, before); await t.own.lib.scan(); assert.equal(await tagOf(), mine, 'survives a new scan'); await put({ kind: 'backdrop', url: null }); assert.equal(await tagOf(), before);
+    const { code } = (await a('POST', '/api/auth/invites', {})).j, m = t.client(); await m('POST', '/api/auth/join', { code, name: 'Bob', password: PW }); assert.equal((await m('GET', `/api/auth/artwork/${s.id}`)).s, 403); assert.equal((await m('GET', `/jf/Choices/${s.id}/backdrop/0`)).s, 403);
   } finally { await t.end(); }
 });
 

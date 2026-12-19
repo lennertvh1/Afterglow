@@ -223,7 +223,19 @@ export function Search() {
 }
 
 // ---------- Title page ----------
+// The owner can choose other artwork when the automatic pick is not nice.
+const ARTS = [['backdrop', 'Background'], ['poster', 'Poster'], ['logo', 'Logo']];
+function Artwork({ i, close }) {
+  const ref = useRef(), [d, setD] = useState(null), [kind, setKind] = useState('backdrop'), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
+  useEffect(() => { ref.current.showModal(); api.artwork(i.Id).then(setD).catch(e => setErr(e.message)); }, []);
+  const pick = async url => { if (busy) return; setBusy(true); try { await api.setArtwork(i.Id, kind, url); changed(); toast('Artwork changed'); ref.current.close(); } catch (e) { setErr(e.message); setBusy(false); } };
+  return <dialog class="sheet wide" ref={ref} onClose={close} onClick={e => e.target === ref.current && ref.current.close()}><div><header><h2>Choose artwork</h2><button class="ico" onClick={() => ref.current.close()} aria-label="Close"><Icon n="x" /></button></header>
+    <div class="seasons" role="group" aria-label="Kind">{ARTS.map(([k, n]) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{n}</button>)}</div>{err && <p class="error" role="alert">{err}</p>}
+    {!d ? !err && <Loading /> : d[kind].length ? <div class="choices" data-kind={kind}>{d[kind].map((x, n) => <button key={x.url} disabled={busy} onClick={() => pick(x.url)} aria-label={`${ARTS.find(a => a[0] === kind)[1]} ${n + 1}`}><img src={`/jf/Choices/${i.Id}/${kind}/${n}`} alt="" loading="lazy" /></button>)}</div> : <p class="quiet">There is nothing to choose from for this title.</p>}
+    <div class="acts"><button class="btn" disabled={busy} onClick={() => pick(null)}>Use the automatic choice</button></div></div></dialog>;
+}
 export function Detail({ id }) {
+  const [art, setArt] = useState(false);
   const { data: i, error, reload, mutate } = useData(`item:${session.user.id}:${id}`, () => api.item(id));
   const { data: like } = useData(`like:${session.user.id}:${id}`, () => api.similar(id).catch(() => []));
   const { data: next } = useData(`next:${session.user.id}:${id}`, async () => i?.Type === 'Movie' ? null : (await api.nextUp(id).catch(() => []))[0] || null);
@@ -243,7 +255,8 @@ export function Detail({ id }) {
         {target && <A class="btn main big" href={watch(target)}><Icon n="play" />{started ? 'Resume' : 'Play'}{series && <small>{epCode(target)}</small>}</A>}
         {target && !isTv && <button class="btn big alt" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, target.Id)}><Icon n="cast" /><span>Play on TV</span></button>}
         <button class="btn big alt" aria-pressed={!!i.UserData?.IsFavorite} onClick={() => mark('favorite', 'IsFavorite')}><Icon n="heart" /><span>{i.UserData?.IsFavorite ? 'In your list' : 'Add to list'}</span></button>
-        <button class="btn big alt" aria-pressed={!!i.UserData?.Played} onClick={() => mark('played', 'Played')}><Icon n="check" /><span>{i.UserData?.Played ? 'Watched' : 'Mark as watched'}</span></button></div>
+        <button class="btn big alt" aria-pressed={!!i.UserData?.Played} onClick={() => mark('played', 'Played')}><Icon n="check" /><span>{i.UserData?.Played ? 'Watched' : 'Mark as watched'}</span></button>
+        {alone.state?.account?.role === 'owner' && <button class="btn big alt" onClick={() => setArt(true)}><Icon n="film" /><span>Artwork</span></button>}</div>{art && <Artwork i={i} close={() => setArt(false)} />}
     </Stage>
     <div class="about"><p class="story">{i.Overview || 'No description yet.'}</p>
       <dl class="panel">{[['Director', crew('Director')], ['Writer', crew('Writer')], ['Genre', i.Genres?.join(', ')], ['Studio', i.Studios?.slice(0, 2).map(s => s.Name).join(', ')]].filter(x => x[1]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></div>

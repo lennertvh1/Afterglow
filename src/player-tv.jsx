@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, forget, prefs, session } from './api.js';
 import { Icon, back, clock, epCode, go, ticks, toast } from './lib.jsx';
-import { CaptionLines, NextCard } from './player-ui.jsx';
+import { CaptionLines, Frame, NextCard } from './player-ui.jsx';
 import { change, pickStreams, remember, settings, useSettings } from './settings.js';
 import { focusOn, onBack, onTv, step, tv, tvProfile } from './tv.js';
 
@@ -74,6 +74,7 @@ export function TvPlayer({ id }) {
     };
     addEventListener('keydown', f); return () => removeEventListener('keydown', f);
   });
+  const trick = item?.Trickplay && Object.values(item.Trickplay)[0], tw = trick && Object.keys(trick)[0], tile = n => `/jf/Videos/${id}/Trickplay/${tw}/${n}.jpg`;
   const at = scrub ?? now, visible = show || !playing || menu || err || scrub != null, streams = k => src?.MediaStreams.filter(x => x.Type === k) || [], lines = cues.filter(c => now >= c.a && now < c.z).map(c => c.text);
   useEffect(() => { if (!visible) document.activeElement?.blur?.(); }, [!!visible]);
   return <div class="player onscreen" ref={root} data-ui={!!visible}>
@@ -83,7 +84,7 @@ export function TvPlayer({ id }) {
     <div class="ptop"><p><b>{item?.SeriesName || item?.Name}</b>{item?.Type === 'Episode' && <span>{epCode(item)} {item.Name}</span>}</p></div>
     {skip && !due && <p class="btn main float">{skip}<small>Press OK</small></p>}
     {due && !err && <NextCard next={next} left={remain} total={total} auto={cfg.autoplay && !ended} onGo={toNext} onStay={() => ended ? leave() : setNoNext(true)} />}
-    <div class="pbot"><div class="seek"><span>{clock(at)}</span><div class="tline" role="progressbar" aria-label="Time" aria-valuenow={Math.round(at)} aria-valuemax={Math.round(dur)} data-move={scrub != null}><i style={{ width: `${dur ? at / dur * 100 : 0}%` }} /></div><span>-{clock(dur - at)}</span></div>
+    <div class="pbot"><div class="seek"><span>{clock(at)}</span><div class="tline" role="progressbar" aria-label="Time" aria-valuenow={Math.round(at)} aria-valuemax={Math.round(dur)} data-move={scrub != null}>{scrub != null && trick && <span class="peek" data-pic="true" style={{ left: `${Math.max(11, Math.min(89, at / dur * 100))}%` }}><Frame info={trick[tw]} tile={tile} at={at} wide={300} /></span>}<i style={{ width: `${dur ? at / dur * 100 : 0}%` }} /></div><span>-{clock(dur - at)}</span></div>
       <div class="ctl"><button class="ico big" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}><Icon n={playing ? 'pause' : 'play'} s={32} /></button><button class="ico" onClick={() => { seekTo(0); wake(); }} aria-label="From the beginning"><Icon n="undo" /></button>{next && <button class="ico" onClick={toNext} aria-label="Next episode"><Icon n="next" /></button>}<span class="gap" />
         <button class="ico" onClick={() => setMenu('tracks')} aria-label="Subtitles and audio"><Icon n="subs" /></button><button class="ico" onClick={() => setMenu('q')} aria-label="Quality"><Icon n="gear" /></button></div>
       {menu === 'tracks' && <div class="menu"><div><h2>Subtitles</h2>{[{ Index: -1 }, ...streams('Subtitle')].map(x => <button key={x.Index} aria-pressed={sel.sub === x.Index} onClick={() => choose('sub', x.Index)}>{x.Index < 0 ? 'Off' : name(x)}</button>)}</div><div><h2>Audio</h2>{streams('Audio').map(x => <button key={x.Index} aria-pressed={sel.audio === x.Index} onClick={() => choose('audio', x.Index)}>{name(x)}</button>)}</div><div><h2>Subtitle size</h2>{[[80, 'Small'], [100, 'Normal'], [125, 'Large'], [150, 'Extra large']].map(([v, n]) => <button key={v} aria-pressed={cfg.subSize === v} onClick={() => change('subSize', v)}>{n}</button>)}</div></div>}

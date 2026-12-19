@@ -3,12 +3,14 @@
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { openDb } from './db.mjs';
 import { Auth, Refused } from './auth.mjs';
 import { Library, idOf } from './library.mjs';
 import { Streams, Subtitles, plan } from './stream.mjs';
+import { EVERY, GRID, Prep } from './prep.mjs';
+import { Watcher } from './watch.mjs';
 import { Folders } from './folders.mjs';
 
 const T = 1e7, HEX = /^[0-9a-f]{32}$/, MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' };
@@ -23,13 +25,28 @@ async function body(req, max = 262144) {
 export class Own {
   constructor({ data, folders, maze, tmdb, publicUrl, trustProxy, deviceName, activity, onProfileGone, log, probeFile, fetchFn = fetch }) {
     this.db = openDb(path.join(data, 'afterglow.db')); this.art = path.join(data, 'artwork'); this.deviceName = deviceName; this.activity = activity; this.onProfileGone = onProfileGone || (() => {}); this.fetchFn = fetchFn; this.trustProxy = trustProxy;
-    this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log });
+    this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log }); this.lastFile = 0;
+    this.prep = new Prep({ db: this.db, dir: path.join(data, 'thumbnails'), gpu: () => this.streams.gpu, busy: () => this.streams.busy || Date.now() - this.lastFile < 60000, log }); this.watcher = new Watcher(() => this.look());
     this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb, log, probeFile });
   }
-  start() { const go = () => this.lib.scan().then(() => this.warm()); go(); this.timer = setInterval(go, 15 * 60e3); this.timer.unref(); }
-  async stop() { clearInterval(this.timer); this.closing = true; await this.streams.end(); }
-  // Subtitles of new files are prepared in quiet moments, so they are there right away when you press play.
-  async warm() { if (this.warming) return; this.warming = true; try { for (const i of [...this.lib.items.values()].filter(x => x.media).sort((a, b) => b.added - a.added)) { while (this.streams.busy && !this.closing) await new Promise(r => setTimeout(r, 20000).unref()); if (this.closing) return; await this.subs.take(i).catch(() => {}); } } finally { this.warming = false; } }
+  start() { this.look(); this.timer = setInterval(() => this.look(), 15 * 60e3); this.timer.unref(); }
+  look() { return this.lib.scan(true).then(() => { if (this.closing) return; this.watcher.set(this.lib.dirs || []); if (this.lib.early) { clearTimeout(this.soon); this.soon = setTimeout(() => this.look(), 25000); this.soon.unref(); } this.warm(); }); }
+  async stop() { clearInterval(this.timer); this.closing = true; clearTimeout(this.soon); this.watcher.set([]); this.prep.stop(); await this.streams.end(); }
+  // In quiet moments everything is made ready: subtitles, pictures for the timeline, and where intros and credits are.
+  async warm() {
+    if (this.warming) { this.again = true; return; } this.warming = true; const P = this.prep;
+    try {
+      do {
+        this.again = false; await this.streams.ready; const all = [...this.lib.items.values()].filter(x => x.media).sort((a, b) => b.added - a.added), each = async (what, list, f) => { P.state = { what, done: 0, total: list.length }; for (const i of list) { while (P.busy() && !this.closing) await new Promise(r => setTimeout(r, 5000).unref()); if (this.closing) return; await f(i).catch(e => this.lib.log(`${what}, ${path.basename(i.path || i[0]?.path || '')}: ${e.message}`)); P.state.done++; } };
+        const subs = []; for (const i of all) if (!await this.subs.has(i)) subs.push(i); await each('subtitles', subs, i => this.subs.take(i));
+        const seasons = new Map(); for (const i of all) if (i.type === 'Episode' && i.season > 0) (seasons.get(`${i.series}:${i.season}`) || seasons.set(`${i.series}:${i.season}`, []).get(`${i.series}:${i.season}`)).push(i);
+        await each('intros and credits', [...seasons.values()].filter(l => l.some(e => P.get(e, 'segments') === undefined)).map(l => l.sort((a, b) => a.episode - b.episode)), l => P.season(l));
+        await each('timeline pictures', all.filter(i => P.get(i, 'thumbs') === undefined), i => P.thumbs(i)); if (!this.closing) await this.tidy();
+      } while (this.again && !this.closing);
+    } finally { this.warming = false; P.state = { what: null, done: 0, total: 0 }; }
+  }
+  // Removes prepared files of videos that are no longer in the library. Only touches Afterglow's own folder.
+  async tidy() { if (this.lib.state.error || this.lib.state.running || !this.lib.items.size) return; const keep = new Set([...this.lib.items.values()].filter(i => i.media).map(i => `${i.id}-${i.mtime}`)); for (const d of [this.prep.dir, this.subs.dir]) for (const n of await readdir(d).catch(() => [])) { const k = /^[0-9a-f]{32}-\d+/.exec(n)?.[0]; if (k && !keep.has(k)) await rm(path.join(d, n), { recursive: true, force: true }); } }
 
   // ---------- Who is asking ----------
   ctx(req) {
@@ -43,7 +60,7 @@ export class Own {
   // A signed-in profile, in the shape the rest of the server uses.
   who(req) { const ctx = this.ctx(req); this.sameSite(req, ctx); const s = this.session(req, ctx); if (!s) throw new Refused(401, 'Sign in first.'); if (!s.profile) throw new Refused(409, 'Choose a profile first.'); return { id: s.profile.id, name: s.profile.name, admin: s.account.role === 'owner', token: this.auth.ticket(s.profile.id) }; }
 
-  state(s, ctx) { return { mode: 'own', setup: this.auth.needsSetup, passkeys: ctx.secure, account: s?.account || null, profile: s?.profile || null, choose: s?.account.role === 'owner' && !this.folders.chosen, profiles: s ? this.auth.profiles(s.account.id) : [], scan: s ? this.lib.state : null }; }
+  state(s, ctx) { return { mode: 'own', setup: this.auth.needsSetup, passkeys: ctx.secure, account: s?.account || null, profile: s?.profile || null, choose: s?.account.role === 'owner' && !this.folders.chosen, profiles: s ? this.auth.profiles(s.account.id) : [], scan: s ? { ...this.lib.state, prep: this.prep.state } : null }; }
   async authApi(req, res, url) {
     const p = url.pathname.slice('/api/auth'.length), m = req.method, ctx = this.ctx(req), A = this.auth; this.sameSite(req, ctx);
     const enter = r => { this.activity()?.add({ id: r.session.profile?.id || null, name: r.session.account.name }, 'signin', { device: ctx.device, ip: ctx.ip }); return json(res, 200, this.state(r.session, ctx), { 'set-cookie': this.cookie(ctx, r.token) }); };
@@ -76,10 +93,12 @@ export class Own {
     if ((k = p.match(/^\/passkey\/([\w-]{1,1400})$/)) && m === 'DELETE') { A.passkeyDrop(s, k[1]); return json(res, 200, { ok: true }); }
     if (p === '/invites' && m === 'POST') return json(res, 200, A.invite(s));
     if ((k = p.match(/^\/members\/([0-9a-f]{32})$/)) && m === 'DELETE') { for (const id of A.removeMember(s, k[1])) this.onProfileGone(id); return json(res, 200, { ok: true }); }
-    if (p === '/scan' && m === 'POST') { A.owner(s); this.lib.scan(); return json(res, 200, this.lib.state); }
+    if (p === '/scan' && m === 'POST') { A.owner(s); this.look(); return json(res, 200, { ...this.lib.state, prep: this.prep.state }); }
     if (p === '/folders' && m === 'GET') { A.owner(s); return json(res, 200, await this.folders.view()); }
     if (p === '/folders/browse' && m === 'GET') { A.owner(s); return json(res, 200, await this.folders.browse(url.searchParams.get('path'))); }
-    if (p === '/folders' && m === 'PUT') { A.owner(s); A.fresh(s); this.lib.roots = await this.folders.save(await body(req)); this.lib.scan(true); return again(); }
+    if (p === '/folders' && m === 'PUT') { A.owner(s); A.fresh(s); this.lib.roots = await this.folders.save(await body(req)); this.look(); return again(); }
+    if ((k = p.match(/^\/artwork\/([0-9a-f]{32})$/)) && m === 'GET') { A.owner(s); return json(res, 200, await this.choices(k[1])); }
+    if (k && m === 'PUT') { A.owner(s); const b = await body(req), offer = await this.choices(k[1]), list = Object.hasOwn(offer, b.kind) && offer[b.kind]; if (!list || (b.url !== null && !list.some(x => x.url === b.url))) throw new Refused(400, 'That picture is not available.'); const i = this.lib.items.get(k[1]), o = { ...i.own }; if (b.url === null) delete o[b.kind]; else o[b.kind] = b.url; this.lib.put({ ...i, own: o }); return json(res, 200, { ok: true }); }
     if (p === '/import' && m === 'POST') { A.owner(s); if (!s.profile) throw new Refused(409, 'Choose a profile first.'); return json(res, 200, await this.importFrom(await body(req), s.profile.id)); }
     throw new Refused(404, 'Not found.');
   }
@@ -114,11 +133,11 @@ export class Own {
     const r = marks.get(i.id), len = i.media?.duration || 0; return { Played: !!r?.played, PlaybackPositionTicks: (r?.pos || 0) * T, PlayedPercentage: r?.pos && len ? Math.min(100, r.pos / len * 100) : undefined, IsFavorite: !!r?.fav, LastPlayedDate: r?.last ? new Date(r.last).toISOString() : undefined };
   }
   dto(i, marks, full) {
-    const s = i.type === 'Episode' ? this.lib.items.get(i.series) : null, b = { Id: i.id, Name: i.name, Type: i.type, Overview: i.overview || '', UserData: this.data(i, marks), ImageTags: {}, BackdropImageTags: [], CommunityRating: i.rating || undefined };
+    const L = this.lib, s = i.type === 'Episode' ? this.lib.items.get(i.series) : null, b = { Id: i.id, Name: i.name, Type: i.type, Overview: i.overview || '', UserData: this.data(i, marks), ImageTags: {}, BackdropImageTags: [], CommunityRating: i.rating || undefined };
     if (i.media) b.RunTimeTicks = Math.round(i.media.duration * T);
-    if (s) Object.assign(b, { SeriesId: s.id, SeriesName: s.name, SeasonId: idOf(`season:${s.id}:${i.season}`), ParentIndexNumber: i.season, IndexNumber: i.episode, IndexNumberEnd: i.last > i.episode ? i.last : undefined, PremiereDate: i.aired, SeriesPrimaryImageTag: s.poster ? tag(s.poster) : undefined, ...(s.backdrop ? { ParentBackdropItemId: s.id, ParentBackdropImageTags: [tag(s.backdrop)] } : {}) }, i.still ? { ImageTags: { Primary: tag(i.still) } } : {});
-    else Object.assign(b, { ProductionYear: i.year || undefined, Status: i.status, EndDate: i.ended || undefined, Genres: i.genres || [], ProviderIds: { Tvdb: i.ids?.tvdb ? String(i.ids.tvdb) : undefined, Imdb: i.ids?.imdb || undefined } }, i.poster ? { ImageTags: { Primary: tag(i.poster) } } : {}, i.backdrop ? { BackdropImageTags: [tag(i.backdrop)] } : {});
-    if (full) { b.Studios = i.studio ? [{ Name: i.studio }] : []; b.People = [...(i.cast || []).map(p => ({ Id: p.id, Name: p.name, Role: p.role, Type: 'Actor', PrimaryImageTag: p.image ? tag(p.image) : undefined })), ...(i.director || []).map(Name => ({ Name, Type: 'Director' })), ...(i.writer || []).map(Name => ({ Name, Type: 'Writer' }))]; if (i.media) b.MediaSources = [this.source(i)]; }
+    if (s) Object.assign(b, { SeriesId: s.id, SeriesName: s.name, SeasonId: idOf(`season:${s.id}:${i.season}`), ParentIndexNumber: i.season, IndexNumber: i.episode, IndexNumberEnd: i.last > i.episode ? i.last : undefined, PremiereDate: i.aired, SeriesPrimaryImageTag: L.art(s, 'poster') ? tag(L.art(s, 'poster')) : undefined, ...(L.art(s, 'backdrop') ? { ParentBackdropItemId: s.id, ParentBackdropImageTags: [tag(L.art(s, 'backdrop'))] } : {}), ...(L.art(s, 'logo') ? { ParentLogoItemId: s.id, ParentLogoImageTag: tag(L.art(s, 'logo')) } : {}) }, i.still ? { ImageTags: { Primary: tag(i.still) } } : {});
+    else Object.assign(b, { ProductionYear: i.year || undefined, Status: i.status, EndDate: i.ended || undefined, Genres: i.genres || [], ProviderIds: { Tvdb: i.ids?.tvdb ? String(i.ids.tvdb) : undefined, Imdb: i.ids?.imdb || undefined } }, { ImageTags: { ...(L.art(i, 'poster') ? { Primary: tag(L.art(i, 'poster')) } : {}), ...(L.art(i, 'logo') ? { Logo: tag(L.art(i, 'logo')) } : {}) } }, L.art(i, 'backdrop') ? { BackdropImageTags: [tag(L.art(i, 'backdrop'))] } : {});
+    if (full) { b.Studios = i.studio ? [{ Name: i.studio }] : []; b.People = [...(i.cast || []).map(p => ({ Id: p.id, Name: p.name, Role: p.role, Type: 'Actor', PrimaryImageTag: p.image ? tag(p.image) : undefined })), ...(i.director || []).map(Name => ({ Name, Type: 'Director' })), ...(i.writer || []).map(Name => ({ Name, Type: 'Writer' }))]; if (i.media) { b.MediaSources = [this.source(i)]; const t = this.prep.get(i, 'thumbs'); if (t) b.Trickplay = { [i.id]: { [t.w]: { Width: t.w, Height: t.h, TileWidth: GRID, TileHeight: GRID, ThumbnailCount: t.n, Interval: EVERY * 1000 } } }; } }
     return b;
   }
   source(i) { const st = [...i.media.streams, ...(i.side || []).map(({ path: _, mtime, ...s }) => s)], pick = t => (st.find(s => s.Type === t && s.IsDefault) || (t === 'Audio' && st.find(s => s.Type === t)))?.Index; return { Id: i.id, Container: path.extname(i.path).slice(1).toLowerCase(), RunTimeTicks: Math.round(i.media.duration * T), Bitrate: i.media.bitrate, MediaStreams: st, DefaultAudioStreamIndex: pick('Audio'), DefaultSubtitleStreamIndex: pick('Subtitle') }; }
@@ -152,7 +171,7 @@ export class Own {
       if ((m = p.match(/^\/Items\/([0-9a-f]{32})\/Similar$/))) { const i = item(m[1]), g = new Set(i.genres || []), score = x => (x.genres || []).filter(y => g.has(y)).length; return list([...L.items.values()].filter(x => x.type === i.type && x.id !== i.id && score(x)).sort((x, y) => score(y) - score(x))); }
       if ((m = p.match(/^\/Shows\/([0-9a-f]{32})\/Seasons$/))) { const s = item(m[1]), eps = L.episodes.get(s.id) || []; return { Items: [...new Set(eps.map(e => e.season))].map(n => ({ Id: idOf(`season:${s.id}:${n}`), Name: n ? `Season ${n}` : 'Specials', Type: 'Season', IndexNumber: n, SeriesId: s.id })) }; }
       if ((m = p.match(/^\/Shows\/([0-9a-f]{32})\/Episodes$/))) { let eps = L.episodes.get(item(m[1]).id) || []; if (q.seasonid) eps = eps.filter(e => idOf(`season:${m[1]}:${e.season}`) === q.seasonid); if (q.startitemid) eps = eps.slice(Math.max(0, eps.findIndex(e => e.id === q.startitemid))); return list(eps, /MediaSources/i.test(q.fields || '')); }
-      if (/^\/MediaSegments\//.test(p)) return { Items: [] };
+      if ((m = p.match(/^\/MediaSegments\/([0-9a-f]{32})$/))) return { Items: (this.prep.get(item(m[1]), 'segments') || []).map(s => ({ Type: s.type, StartTicks: Math.round(s.a * T), EndTicks: Math.round(s.z * T) })) };
     }
     if ((m = p.match(/^\/User(Favorite|Played)Items\/([0-9a-f]{32})$/)) && (method === 'POST' || method === 'DELETE')) {
       const i = item(m[2]), on = method === 'POST'; if (m[1] === 'Favorite') this.set(profile, i.id, { fav: +on }); else this.db.tx(() => { for (const e of i.type === 'Series' ? (L.episodes.get(i.id) || []).filter(e => e.season > 0) : [i]) this.set(profile, e.id, on ? { played: 1, pos: 0, last: Date.now() } : { played: 0, pos: 0 }); }); return this.data(i, this.marks(profile));
@@ -183,10 +202,12 @@ export class Own {
     // A TV asks first whether it may load video from here. The signed link decides, not the website.
     if (req.method === 'OPTIONS' && cors['access-control-allow-origin']) { res.writeHead(204, { ...cors, 'access-control-allow-methods': 'GET, HEAD', 'access-control-allow-headers': 'range, content-type', 'access-control-max-age': '3600' }); return res.end(); } this.sameSite(req, ctx);
     const s = this.session(req, ctx), t = s ? null : this.auth.readTicket(url.searchParams.get('ApiKey')); if (!s && !t) throw new Refused(401, 'Sign in first.'); profile = s ? s.profile?.id : t.id; if (!profile) throw new Refused(409, 'Choose a profile first.');
-    if (req.method === 'GET' && (m = p.match(/^\/Items\/([0-9a-f]{32})\/Images\/(Primary|Backdrop|Thumb)(?:\/0)?$/))) return this.image(res, m[1], m[2], Number(url.searchParams.get('maxWidth')) || 780);
+    if (req.method === 'GET' && (m = p.match(/^\/Items\/([0-9a-f]{32})\/Images\/(Primary|Backdrop|Thumb|Logo)(?:\/0)?$/))) return this.image(res, m[1], m[2], Number(url.searchParams.get('maxWidth')) || 780);
     if ((req.method === 'GET' || req.method === 'HEAD') && (m = p.match(/^\/Videos\/([0-9a-f]{32})\/stream(?:\.\w+)?$/))) return this.file(req, res, m[1], cors);
     if (req.method === 'GET' && (m = p.match(/^\/Videos\/[0-9a-f]{32}\/hls\/([0-9a-f-]{36})\/([\w.]+)$/))) return this.hls(res, profile, m[1], m[2], t ? `?ApiKey=${url.searchParams.get('ApiKey')}` : '', cors);
     if (req.method === 'GET' && (m = p.match(/^\/Videos\/([0-9a-f]{32})\/subs\/(\d{1,5})\.vtt$/))) { const i = this.lib.items.get(m[1]); if (!i?.media) throw new Refused(404, 'Not found.'); const d = await readFile(await this.subs.file(i, Number(m[2]))); res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'content-length': d.length, 'cache-control': 'private, max-age=86400', ...cors }); return res.end(d); }
+    if (req.method === 'GET' && (m = p.match(/^\/Videos\/([0-9a-f]{32})\/Trickplay\/\d+\/(\d{1,4})\.jpg$/))) { const i = this.lib.items.get(m[1]), d = i?.media && await readFile(path.join(this.prep.folder(i), `${m[2]}.jpg`)).catch(() => null); if (!d) throw new Refused(404, 'Not found.'); res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': d.length, 'cache-control': 'private, max-age=604800', 'x-content-type-options': 'nosniff' }); return res.end(d); }
+    if (req.method === 'GET' && (m = p.match(/^\/Choices\/([0-9a-f]{32})\/(\w+)\/(\d{1,3})$/)) && s?.account.role === 'owner') { const c = (await this.choices(m[1]))[m[2]]?.[Number(m[3])]; if (!c) throw new Refused(404, 'Not found.'); return this.picture(res, c.url, 360); }
     if (t) throw new Refused(403, 'Not allowed.');
     const b = req.method === 'POST' && /PlaybackInfo$|^\/Sessions\//.test(p) ? await body(req) : null, r = await this.call(profile, req.method, p, url.searchParams, b);
     const who = { id: s.profile.id, name: s.profile.name }, act = this.activity();
@@ -197,7 +218,9 @@ export class Own {
 
   // ---------- Artwork: fetched once, then kept here in the size that is asked for ----------
   async image(res, id, kind, width) {
-    const i = this.lib.items.get(id) || this.lib.people.get(id), src = !i ? null : kind === 'Backdrop' ? i.backdrop : i.still || i.poster || i.image; if (!src) throw new Refused(404, 'No image.');
+    const i = this.lib.items.get(id) || this.lib.people.get(id), src = !i ? null : kind === 'Backdrop' ? this.lib.art(i, 'backdrop') : kind === 'Logo' ? this.lib.art(i, 'logo') : i.still || this.lib.art(i, 'poster') || i.image; if (!src) throw new Refused(404, 'No image.'); return this.picture(res, src, width);
+  }
+  async picture(res, src, width) {
     const w = [100, 200, 360, 600, 900, 1280, 1920].find(x => x >= width) || 1920, name = `${crypto.createHash('sha256').update(src).digest('hex').slice(0, 40)}-${w}.webp`, file = path.join(this.art, name);
     if (!await stat(file).catch(() => null)) { let job = this.drawing.get(name); if (!job) { job = this.draw(src, w, file).finally(() => this.drawing.delete(name)); this.drawing.set(name, job); } await job; }
     const data = await readFile(file); res.writeHead(200, { 'content-type': 'image/webp', 'content-length': data.length, 'cache-control': 'private, max-age=604800', 'x-content-type-options': 'nosniff' }); res.end(data);
@@ -207,7 +230,14 @@ export class Own {
     if (!await stat(orig).catch(() => null)) { const r = await this.fetchFn(src, { signal: AbortSignal.timeout(30000) }).catch(() => null); if (!r?.ok) throw new Refused(502, 'The image is not available right now.'); const b = Buffer.from(await r.arrayBuffer()); if (b.length > 40e6) throw new Refused(502, 'The image is too large.'); const tmp = `${orig}.${crypto.randomUUID()}`; await writeFile(tmp, b); await rename(tmp, orig); }
     try { await new Promise((ok, no) => execFile(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-y', '-i', `file:${orig}`, '-frames:v', '1', '-vf', `scale='min(${w},iw)':-2:flags=lanczos`, '-c:v', 'libwebp', '-quality', '84', `file:${part}`], { timeout: 30000 }, e => e ? no(e) : ok())); await rename(part, file); } catch { await rm(part, { force: true }); throw new Refused(502, 'The image could not be read.'); }
   }
+  // All artwork that exists for a title, to choose from.
+  async choices(id) {
+    const i = this.lib.items.get(id); if (!i || i.type === 'Episode') throw new Refused(404, 'Not found.'); this.offers ??= new Map(); const c = this.offers.get(id); if (c && Date.now() - c.at < 36e5) return c.out; const out = { backdrop: [], poster: [], logo: [] };
+    if (i.maze) { for (const p of await this.lib.maze.get(`/shows/${i.maze}/images`, true).catch(() => null) || []) { const o = p.resolutions?.original, k = { background: 'backdrop', poster: 'poster', typography: 'logo' }[p.type]; if (k && o?.url && (k !== 'backdrop' || (o.width || 0) >= 1000)) out[k].push({ url: o.url }); } for (const e of (this.lib.episodes.get(id) || []).slice(0, 12)) if (e.still) out.backdrop.push({ url: e.still, still: true }); }
+    for (const k of Object.keys(out)) { for (const u of [i[k], i.own?.[k]]) if (u && !out[k].some(x => x.url === u)) out[k].unshift({ url: u }); out[k] = out[k].slice(0, 60); } if (this.offers.size > 50) this.offers.clear(); this.offers.set(id, { at: Date.now(), out }); return out;
+  }
   async file(req, res, id, cors) {
+    this.lastFile = Date.now();
     const i = this.lib.items.get(id); if (!i?.path) throw new Refused(404, 'Not found.'); const st = await stat(i.path).catch(() => { throw new Refused(404, 'The file is not available. Is the drive connected?'); }), type = MIME[path.extname(i.path).slice(1).toLowerCase()] || 'application/octet-stream', h = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', ...cors };
     const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ''); let from = 0, to = st.size - 1, code = 200;
     if (r && (r[1] || r[2])) { if (r[1]) { from = +r[1]; if (r[2]) to = Math.min(to, +r[2]); } else from = Math.max(0, st.size - +r[2]); if (from > to) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); } code = 206; h['content-range'] = `bytes ${from}-${to}/${st.size}`; }
