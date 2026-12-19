@@ -70,6 +70,12 @@ test('accounts, profiles and sessions hold up', async () => {
   } finally { await t.end(); }
 });
 
+test('a dash in a folder name does not hide the show', async () => {
+  const t = await rig(['shows/Mob - Land (2025)/Season 1/Mob - Land - S01E01.mp4']);
+  t.own.lib.maze = { get: async u => u.startsWith('/search') ? (u.includes('-') ? [] : [{ show: show(2, 'Mob: Land', 2025) }]) : /images/.test(u) ? [] : show(2, 'Mob: Land', 2025) };
+  try { await t.own.lib.scan(); assert.equal([...t.own.lib.items.values()].find(i => i.type === 'Series').name, 'Mob: Land'); } finally { await t.end(); }
+});
+
 test('library, progress per profile and protection against an empty drive', async () => {
   const d = 'shows/MobLand (2025)/Season 1/MobLand - S01E0', t = await rig([1, 2, 3].map(n => `${d}${n} - T${n} 1080p WEB.mp4`)), a = t.client();
   try {

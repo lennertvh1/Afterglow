@@ -85,12 +85,12 @@ export class Library {
   }
   async describe(i) {
     const eps = this.episodes.get(i.id) || [], age = this.now() - (i.described || 0), lost = eps.some(e => !e.described);
-    if (i.described && age < (i.status === 'Ended' ? 14 : 1) * 864e5 && !lost) return;
+    if (i.described && age < (i.type === 'Series' && !i.maze ? 1 / 96 : i.status === 'Ended' ? 14 : 1) * 864e5 && !lost) return;
     if (i.type === 'Series') await this.show(i, eps); else if (this.tmdb) await this.movie(i);
   }
   async show(i, eps) {
     let id = i.maze; const q = s => this.maze.get(s);
-    if (!id) { const hits = (await q(`/search/shows?q=${encodeURIComponent(i.name)}`) || []).map(x => x.show), want = plain(i.name), year = s => Number(s.premiered?.slice(0, 4)) || 0, score = s => (plain(s.name) === want ? 10 : 0) + (i.year ? (Math.abs(year(s) - i.year) === 0 ? 6 : Math.abs(year(s) - i.year) === 1 ? 4 : -8) : 0) + (s.weight || 0) / 100; const best = hits.sort((a, b) => score(b) - score(a))[0]; if (!best || score(best) < 4) { this.put({ ...i, described: this.now() }); for (const e of eps) this.put({ ...e, described: this.now() }); return; } id = best.id; }
+    if (!id) { let hits = []; for (const text of new Set([i.name.replace(/\s+[-–]\s+/g, ' '), plain(i.name)])) { hits = (await q(`/search/shows?q=${encodeURIComponent(text)}`) || []).map(x => x.show); if (hits.length) break; } const want = plain(i.name), year = s => Number(s.premiered?.slice(0, 4)) || 0, score = s => (plain(s.name) === want ? 10 : 0) + (i.year ? (Math.abs(year(s) - i.year) === 0 ? 6 : Math.abs(year(s) - i.year) === 1 ? 4 : -8) : 0) + (s.weight || 0) / 100; const best = hits.sort((a, b) => score(b) - score(a))[0]; if (!best || score(best) < 4) { this.put({ ...i, described: this.now() }); for (const e of eps) this.put({ ...e, described: this.now() }); return; } id = best.id; }
     const s = await q(`/shows/${id}?embed[]=episodes&embed[]=cast`), pics = await q(`/shows/${id}/images`).catch(() => null) || []; if (!s) return;
     const url = (type, best) => pics.filter(p => p.type === type).sort(best)[0]?.resolutions?.original?.url, wide = p => p.resolutions?.original?.width || 0;
     const listed = s._embedded?.episodes || [], byNo = new Map(listed.map(e => [`${e.season}x${e.number}`, e]));
