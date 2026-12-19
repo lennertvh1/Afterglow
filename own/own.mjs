@@ -8,6 +8,7 @@ import path from 'node:path';
 import { openDb } from './db.mjs';
 import { Auth, Refused } from './auth.mjs';
 import { Library, idOf } from './library.mjs';
+import { Streams, Subtitles, plan } from './stream.mjs';
 import { Folders } from './folders.mjs';
 
 const T = 1e7, HEX = /^[0-9a-f]{32}$/, MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' };
@@ -22,10 +23,13 @@ async function body(req, max = 262144) {
 export class Own {
   constructor({ data, folders, maze, tmdb, publicUrl, trustProxy, deviceName, activity, onProfileGone, log, probeFile, fetchFn = fetch }) {
     this.db = openDb(path.join(data, 'afterglow.db')); this.art = path.join(data, 'artwork'); this.deviceName = deviceName; this.activity = activity; this.onProfileGone = onProfileGone || (() => {}); this.fetchFn = fetchFn; this.trustProxy = trustProxy;
-    this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map();
+    this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log });
     this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb, log, probeFile });
   }
-  start() { this.lib.scan(); this.timer = setInterval(() => this.lib.scan(), 15 * 60e3); this.timer.unref(); }
+  start() { const go = () => this.lib.scan().then(() => this.warm()); go(); this.timer = setInterval(go, 15 * 60e3); this.timer.unref(); }
+  async stop() { clearInterval(this.timer); this.closing = true; await this.streams.end(); }
+  // Subtitles of new files are prepared in quiet moments, so they are there right away when you press play.
+  async warm() { if (this.warming) return; this.warming = true; try { for (const i of [...this.lib.items.values()].filter(x => x.media).sort((a, b) => b.added - a.added)) { while (this.streams.busy && !this.closing) await new Promise(r => setTimeout(r, 20000).unref()); if (this.closing) return; await this.subs.take(i).catch(() => {}); } } finally { this.warming = false; } }
 
   // ---------- Who is asking ----------
   ctx(req) {
@@ -113,7 +117,7 @@ export class Own {
     if (full) { b.Studios = i.studio ? [{ Name: i.studio }] : []; b.People = [...(i.cast || []).map(p => ({ Id: p.id, Name: p.name, Role: p.role, Type: 'Actor', PrimaryImageTag: p.image ? tag(p.image) : undefined })), ...(i.director || []).map(Name => ({ Name, Type: 'Director' })), ...(i.writer || []).map(Name => ({ Name, Type: 'Writer' }))]; if (i.media) b.MediaSources = [this.source(i)]; }
     return b;
   }
-  source(i) { const st = i.media.streams, pick = t => (st.find(s => s.Type === t && s.IsDefault) || (t === 'Audio' && st.find(s => s.Type === t)))?.Index; return { Id: i.id, Container: path.extname(i.path).slice(1).toLowerCase(), RunTimeTicks: Math.round(i.media.duration * T), Bitrate: i.media.bitrate, MediaStreams: st, DefaultAudioStreamIndex: pick('Audio'), DefaultSubtitleStreamIndex: pick('Subtitle') }; }
+  source(i) { const st = [...i.media.streams, ...(i.side || []).map(({ path: _, mtime, ...s }) => s)], pick = t => (st.find(s => s.Type === t && s.IsDefault) || (t === 'Audio' && st.find(s => s.Type === t)))?.Index; return { Id: i.id, Container: path.extname(i.path).slice(1).toLowerCase(), RunTimeTicks: Math.round(i.media.duration * T), Bitrate: i.media.bitrate, MediaStreams: st, DefaultAudioStreamIndex: pick('Audio'), DefaultSubtitleStreamIndex: pick('Subtitle') }; }
   nextUp(profile, marks, only) {
     const out = [];
     for (const [sid, all] of this.lib.episodes) {
@@ -127,7 +131,7 @@ export class Own {
   set(profile, item, o) { const r = this.db.get('SELECT * FROM progress WHERE profile=? AND item=?', profile, item) || { played: 0, pos: 0, count: 0, fav: 0, last: null }, n = { ...r, ...o }; this.db.run('INSERT INTO progress VALUES(?,?,?,?,?,?,?) ON CONFLICT(profile,item) DO UPDATE SET played=excluded.played,pos=excluded.pos,count=excluded.count,fav=excluded.fav,last=excluded.last', profile, item, n.played, n.pos, n.count, n.fav, n.last); }
 
   // One call in Jellyfin's shape. profile: id of the profile that asks.
-  call(profile, method, p, query, b) {
+  call(profile, method, p, query, b, key) {
     const q = Object.fromEntries([...query].map(([k, v]) => [k.toLowerCase(), v])), L = this.lib, marks = this.marks(profile), list = (a, extra) => { const from = Math.max(0, Number(q.startindex) || 0), n = Math.min(100000, Number(q.limit) || 100000); return { Items: a.slice(from, from + n).map(i => this.dto(i, marks, extra)), TotalRecordCount: a.length }; };
     const item = id => { const i = L.items.get(id); if (!i) throw new Refused(404, 'This title is no longer in the library.'); return i; }; let m;
     if (method === 'GET') {
@@ -149,27 +153,38 @@ export class Own {
     if ((m = p.match(/^\/User(Favorite|Played)Items\/([0-9a-f]{32})$/)) && (method === 'POST' || method === 'DELETE')) {
       const i = item(m[2]), on = method === 'POST'; if (m[1] === 'Favorite') this.set(profile, i.id, { fav: +on }); else this.db.tx(() => { for (const e of i.type === 'Series' ? (L.episodes.get(i.id) || []).filter(e => e.season > 0) : [i]) this.set(profile, e.id, on ? { played: 1, pos: 0, last: Date.now() } : { played: 0, pos: 0 }); }); return this.data(i, this.marks(profile));
     }
-    if (method === 'POST' && (m = p.match(/^\/Items\/([0-9a-f]{32})\/PlaybackInfo$/))) return this.playback(item(m[1]), b || {});
+    if (method === 'POST' && (m = p.match(/^\/Items\/([0-9a-f]{32})\/PlaybackInfo$/))) return this.playback(item(m[1]), b || {}, profile, key);
     if (method === 'POST' && (m = p.match(/^\/Sessions\/Playing(\/Progress|\/Stopped)?$/))) {
-      const i = L.items.get(b?.ItemId), len = i?.media?.duration; if (!len) return null; const pos = Math.max(0, Math.min(len, Math.round((Number(b.PositionTicks) || 0) / T))), r = marks.get(i.id);
+      if (m[1] === '/Stopped' && b?.PlaySessionId) this.streams.stop(String(b.PlaySessionId), profile); const i = L.items.get(b?.ItemId), len = i?.media?.duration; if (!len) return null; const pos = Math.max(0, Math.min(len, Math.round((Number(b.PositionTicks) || 0) / T))), r = marks.get(i.id);
       if (m[1] && pos > len * .92) this.set(profile, i.id, { played: 1, pos: 0, last: Date.now(), count: (r?.count || 0) + (r?.played && !r.pos ? 0 : 1) }); else if (pos >= 30) this.set(profile, i.id, { pos: Math.round(pos), played: 0, last: Date.now() }); return null;
     }
     throw new Refused(404, 'Not found.');
   }
-  // Plays files the device understands as they are. Converting the rest comes in the next stage.
-  playback(i, b) {
-    const s = this.source(i), v = s.MediaStreams.find(x => x.Type === 'Video'), a = s.MediaStreams.find(x => x.Index === (b.AudioStreamIndex ?? s.DefaultAudioStreamIndex)), has = (l, x) => !l || l.split(',').includes(x);
-    const direct = b.EnableDirectPlay !== false && (b.DeviceProfile?.DirectPlayProfiles || []).some(p => p.Type === 'Video' && has(p.Container, s.Container) && has(p.VideoCodec, v?.Codec) && (!a || has(p.AudioCodec, a.Codec))) && !(v?.Codec === 'h264' && v.BitDepth > 8) && v?.VideoRangeType !== 'DOVI';
-    return direct ? { PlaySessionId: crypto.randomUUID(), MediaSources: [{ ...s, SupportsDirectPlay: true, SupportsDirectStream: false }] } : { MediaSources: [], ErrorCode: 'NeedsConversion' };
+  async playback(i, b, profile, key) {
+    if (!await stat(i.path).catch(() => null)) return { MediaSources: [], ErrorCode: 'NotFound' };
+    const s = this.source(i), p = plan(s, b), q = key ? `?ApiKey=${key}` : ''; if (!p) return { MediaSources: [], ErrorCode: 'NoCompatibleStream' };
+    s.MediaStreams = s.MediaStreams.map(x => x.Type !== 'Subtitle' ? x : x.IsTextSubtitleStream ? { ...x, DeliveryMethod: 'External', DeliveryUrl: `/Videos/${i.id}/subs/${x.Index}.vtt${q}` } : { ...x, DeliveryMethod: 'Encode' });
+    this.subs.take(i).catch(() => {}); if (p.direct) return { PlaySessionId: crypto.randomUUID(), MediaSources: [{ ...s, SupportsDirectPlay: true, SupportsDirectStream: false }] };
+    const run = await this.streams.open(i.path, s, p, profile);
+    return { PlaySessionId: run.id, MediaSources: [{ ...s, SupportsDirectPlay: false, SupportsDirectStream: run.p.copyVideo, TranscodingUrl: `/Videos/${i.id}/hls/${run.id}/master.m3u8${q}` }] };
+  }
+  async hls(res, profile, id, name, q, cors) {
+    const s = this.streams.get(id, profile), send = (type, data, cache) => { res.writeHead(200, { 'content-type': type, 'content-length': Buffer.byteLength(data), 'cache-control': cache ? 'private, max-age=3600' : 'no-store', 'x-content-type-options': 'nosniff', ...cors }); res.end(data); }; s.used = Date.now();
+    if (name === 'master.m3u8') return send('application/vnd.apple.mpegurl', await s.master(q)); if (name === 'main.m3u8') return send('application/vnd.apple.mpegurl', s.playlist(q)); if (name === 'init.mp4') return send('video/mp4', await s.header());
+    const n = /^(\d{1,6})\.m4s$/.exec(name); if (!n) throw new Refused(404, 'Not found.'); for (let t = 0; ; t++) { const f = await s.segment(Number(n[1])), d = await readFile(f).catch(() => null); if (d) return send('video/mp4', d); s.files.delete(Number(n[1])); if (t) throw new Refused(404, 'Not found.'); }
   }
 
   async http(req, res, url) {
-    const p = url.pathname.slice(3), ctx = this.ctx(req); let m, profile; this.sameSite(req, ctx);
+    const p = url.pathname.slice(3), ctx = this.ctx(req); let m, profile; const cors = url.searchParams.has('ApiKey') && /^\/(Videos|Items)\//.test(p) ? { 'access-control-allow-origin': '*' } : {};
+    // A TV asks first whether it may load video from here. The signed link decides, not the website.
+    if (req.method === 'OPTIONS' && cors['access-control-allow-origin']) { res.writeHead(204, { ...cors, 'access-control-allow-methods': 'GET, HEAD', 'access-control-allow-headers': 'range, content-type', 'access-control-max-age': '3600' }); return res.end(); } this.sameSite(req, ctx);
     const s = this.session(req, ctx), t = s ? null : this.auth.readTicket(url.searchParams.get('ApiKey')); if (!s && !t) throw new Refused(401, 'Sign in first.'); profile = s ? s.profile?.id : t.id; if (!profile) throw new Refused(409, 'Choose a profile first.');
     if (req.method === 'GET' && (m = p.match(/^\/Items\/([0-9a-f]{32})\/Images\/(Primary|Backdrop|Thumb)(?:\/0)?$/))) return this.image(res, m[1], m[2], Number(url.searchParams.get('maxWidth')) || 780);
-    if ((req.method === 'GET' || req.method === 'HEAD') && (m = p.match(/^\/Videos\/([0-9a-f]{32})\/stream(?:\.\w+)?$/))) return this.file(req, res, m[1]);
+    if ((req.method === 'GET' || req.method === 'HEAD') && (m = p.match(/^\/Videos\/([0-9a-f]{32})\/stream(?:\.\w+)?$/))) return this.file(req, res, m[1], cors);
+    if (req.method === 'GET' && (m = p.match(/^\/Videos\/[0-9a-f]{32}\/hls\/([0-9a-f-]{36})\/([\w.]+)$/))) return this.hls(res, profile, m[1], m[2], t ? `?ApiKey=${url.searchParams.get('ApiKey')}` : '', cors);
+    if (req.method === 'GET' && (m = p.match(/^\/Videos\/([0-9a-f]{32})\/subs\/(\d{1,5})\.vtt$/))) { const i = this.lib.items.get(m[1]); if (!i?.media) throw new Refused(404, 'Not found.'); const d = await readFile(await this.subs.file(i, Number(m[2]))); res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'content-length': d.length, 'cache-control': 'private, max-age=86400', ...cors }); return res.end(d); }
     if (t) throw new Refused(403, 'Not allowed.');
-    const b = req.method === 'POST' && /PlaybackInfo$|^\/Sessions\//.test(p) ? await body(req) : null, r = this.call(profile, req.method, p, url.searchParams, b);
+    const b = req.method === 'POST' && /PlaybackInfo$|^\/Sessions\//.test(p) ? await body(req) : null, r = await this.call(profile, req.method, p, url.searchParams, b);
     const who = { id: s.profile.id, name: s.profile.name }, act = this.activity();
     if (act && b && (m = p.match(/^\/Sessions\/Playing(\/Progress|\/Stopped)?$/))) await act.playback(who, m[1] || '', b, ctx.device);
     if (act && (m = p.match(/^\/User(Favorite|Played)Items\/(.+)$/))) await act.mark(who, m[1] === 'Favorite' ? 'list' : 'watched', req.method === 'POST', m[2]);
@@ -186,10 +201,10 @@ export class Own {
   async draw(src, w, file) {
     if (!/^https:\/\/(static\.tvmaze\.com|image\.tmdb\.org)\//.test(src) && !process.env.AFTERGLOW_TEST) throw new Refused(404, 'No image.'); await mkdir(this.art, { recursive: true }); const orig = file.replace(/-\d+\.webp$/, '.orig'), part = `${file}.${crypto.randomUUID()}.webp`;
     if (!await stat(orig).catch(() => null)) { const r = await this.fetchFn(src, { signal: AbortSignal.timeout(30000) }).catch(() => null); if (!r?.ok) throw new Refused(502, 'The image is not available right now.'); const b = Buffer.from(await r.arrayBuffer()); if (b.length > 40e6) throw new Refused(502, 'The image is too large.'); const tmp = `${orig}.${crypto.randomUUID()}`; await writeFile(tmp, b); await rename(tmp, orig); }
-    try { await new Promise((ok, no) => execFile('ffmpeg', ['-v', 'error', '-y', '-i', `file:${orig}`, '-frames:v', '1', '-vf', `scale='min(${w},iw)':-2:flags=lanczos`, '-c:v', 'libwebp', '-quality', '84', `file:${part}`], { timeout: 30000 }, e => e ? no(e) : ok())); await rename(part, file); } catch { await rm(part, { force: true }); throw new Refused(502, 'The image could not be read.'); }
+    try { await new Promise((ok, no) => execFile(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-y', '-i', `file:${orig}`, '-frames:v', '1', '-vf', `scale='min(${w},iw)':-2:flags=lanczos`, '-c:v', 'libwebp', '-quality', '84', `file:${part}`], { timeout: 30000 }, e => e ? no(e) : ok())); await rename(part, file); } catch { await rm(part, { force: true }); throw new Refused(502, 'The image could not be read.'); }
   }
-  async file(req, res, id) {
-    const i = this.lib.items.get(id); if (!i?.path) throw new Refused(404, 'Not found.'); const st = await stat(i.path).catch(() => { throw new Refused(404, 'The file is not available. Is the drive connected?'); }), type = MIME[path.extname(i.path).slice(1).toLowerCase()] || 'application/octet-stream', h = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
+  async file(req, res, id, cors) {
+    const i = this.lib.items.get(id); if (!i?.path) throw new Refused(404, 'Not found.'); const st = await stat(i.path).catch(() => { throw new Refused(404, 'The file is not available. Is the drive connected?'); }), type = MIME[path.extname(i.path).slice(1).toLowerCase()] || 'application/octet-stream', h = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', ...cors };
     const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ''); let from = 0, to = st.size - 1, code = 200;
     if (r && (r[1] || r[2])) { if (r[1]) { from = +r[1]; if (r[2]) to = Math.min(to, +r[2]); } else from = Math.max(0, st.size - +r[2]); if (from > to) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); } code = 206; h['content-range'] = `bytes ${from}-${to}/${st.size}`; }
     res.writeHead(code, { ...h, 'content-length': to - from + 1 }); if (req.method === 'HEAD') return res.end(); const f = createReadStream(i.path, { start: from, end: to }); f.on('error', () => res.destroy()).pipe(res); res.on('close', () => f.destroy());

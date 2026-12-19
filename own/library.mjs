@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-const VIDEO = /\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts|wmv|mpg|mpeg)$/i, SKIP = /^(\.|@eaDir|#recycle|lost\+found)|(^|[ ._-])(sample|trailer|extras?|featurettes?|behind the scenes|deleted scenes)([ ._-]|$)/i;
+const VIDEO = /\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts|wmv|mpg|mpeg)$/i, SUBS = /\.(srt|vtt|ass|ssa)$/i, SKIP = /^(\.|@eaDir|#recycle|lost\+found)|(^|[ ._-])(sample|trailer|extras?|featurettes?|behind the scenes|deleted scenes)([ ._-]|$)/i;
 export const idOf = s => crypto.createHash('sha256').update(s).digest('hex').slice(0, 32);
 const plain = s => (s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
 const strip = s => (s || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#39;|&rsquo;/g, '’').replace(/&quot;/g, '"').trim();
@@ -28,10 +28,11 @@ export function parseEpisode(rel) {
 }
 export function parseMovie(rel) { const parts = rel.split('/'), dir = parts.length > 1 ? nameAndYear(parts.at(-2)) : null, file = nameAndYear(parts.at(-1)); return dir?.year ? dir : file; }
 
+const LANG = { eng: 'English', dut: 'Dutch', nld: 'Dutch', fre: 'French', fra: 'French', ger: 'German', deu: 'German', spa: 'Spanish', ita: 'Italian', jpn: 'Japanese', por: 'Portuguese' };
 const run = (cmd, args, opts) => new Promise((ok, no) => execFile(cmd, args, { maxBuffer: 32e6, timeout: 60000, ...opts }, (e, out) => e ? no(e) : ok(out)));
 async function probe(file) {
-  const r = JSON.parse(await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', `file:${file}`]));
-  const LANG = { eng: 'English', dut: 'Dutch', nld: 'Dutch', fre: 'French', fra: 'French', ger: 'German', deu: 'German', spa: 'Spanish', ita: 'Italian', jpn: 'Japanese', por: 'Portuguese' }, streams = [];
+  const r = JSON.parse(await run(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', `file:${file}`]));
+  const streams = [];
   for (const s of r.streams || []) {
     if (s.disposition?.attached_pic) continue; const lang = s.tags?.language && s.tags.language !== 'und' ? s.tags.language : null, label = [LANG[lang] || lang, s.tags?.title].filter(Boolean);
     const base = { Index: s.index, Codec: s.codec_name, Language: lang, IsDefault: !!s.disposition?.default, IsForced: !!s.disposition?.forced, Title: s.tags?.title || null };
@@ -43,9 +44,17 @@ async function probe(file) {
 }
 function rangeOf(s) { const dv = s.side_data_list?.find(d => /DOVI/.test(d.side_data_type)), hdr = s.color_transfer === 'smpte2084' ? 'HDR10' : s.color_transfer === 'arib-std-b67' ? 'HLG' : 'SDR'; return dv ? dv.dv_bl_signal_compatibility_id ? `DOVIWith${hdr}` : 'DOVI' : hdr; }
 
+// Subtitles next to the video: Name.srt, Name.en.srt, Name.nl.forced.srt.
+const SHORT = { en: 'eng', nl: 'dut', fr: 'fre', de: 'ger', es: 'spa', it: 'ita', ja: 'jpn', pt: 'por', english: 'eng', dutch: 'dut', nederlands: 'dut', french: 'fre', german: 'ger', spanish: 'spa' };
+async function beside(video, files) {
+  const base = path.basename(video).replace(VIDEO, '').toLowerCase(), out = [];
+  for (const f of files.sort()) { const n = path.basename(f).replace(SUBS, ''), low = n.toLowerCase(); if (low !== base && !low.startsWith(`${base}.`)) continue; const st = await stat(f).catch(() => null); if (!st || st.size > 20e6) continue; const w = low.slice(base.length).split(/[._ -]+/).filter(Boolean), raw = w.find(x => SHORT[x] || LANG[x]), lang = SHORT[raw] || raw || null, forced = w.includes('forced'), sdh = w.includes('sdh') || w.includes('cc'); out.push({ path: f, mtime: Math.round(st.mtimeMs), Index: 1000 + out.length, Codec: path.extname(f).slice(1).toLowerCase(), Language: lang, Type: 'Subtitle', IsTextSubtitleStream: true, IsDefault: false, IsForced: forced, DisplayTitle: [LANG[lang] || lang || 'Subtitles', forced && 'forced', sdh && 'for the hard of hearing'].filter(Boolean).join(', ') }); }
+  return out;
+}
+
 async function* walk(root, rel = '', depth = 0) {
   let list; try { list = await readdir(path.join(root, rel), { withFileTypes: true }); } catch (e) { if (!depth) throw e; return; }
-  for (const d of list.sort((a, b) => a.name.localeCompare(b.name))) { if (SKIP.test(d.name) && !(depth === 0 && d.isDirectory() && !d.name.startsWith('.') && !/^[@#]/.test(d.name))) continue; const r = rel ? `${rel}/${d.name}` : d.name; if (d.isDirectory()) { if (depth < 5) yield* walk(root, r, depth + 1); } else if (d.isFile() && VIDEO.test(d.name)) yield r; }
+  for (const d of list.sort((a, b) => a.name.localeCompare(b.name))) { if (SKIP.test(d.name) && !(depth === 0 && d.isDirectory() && !d.name.startsWith('.') && !/^[@#]/.test(d.name))) continue; const r = rel ? `${rel}/${d.name}` : d.name; if (d.isDirectory()) { if (depth < 5) yield* walk(root, r, depth + 1); } else if (d.isFile() && (VIDEO.test(d.name) || SUBS.test(d.name))) yield r; }
 }
 
 export class Library {
@@ -62,8 +71,8 @@ export class Library {
   scan(again) { if (this.scanning && again) return this.scanning.then(() => this.scan()); return this.scanning ??= this.scanNow().catch(e => { this.state.error = e.message; this.log(`Library scan failed: ${e.message}`); }).finally(() => { this.state.running = false; this.state.at = this.now(); this.scanning = null; }); }
   async scanNow() {
     const roots = this.roots, all = [...roots.shows, ...roots.movies];
-    Object.assign(this.state, { running: true, done: 0, total: 0, error: null }); const found = [], seen = new Set(), readable = [];
-    for (const kind of ['shows', 'movies']) for (const root of roots[kind]) { try { for await (const rel of walk(root)) found.push({ kind, root, rel, file: path.join(root, rel) }); readable.push(root); } catch (e) { this.state.error = `Cannot read ${root}: ${e.code || e.message}`; } }
+    Object.assign(this.state, { running: true, done: 0, total: 0, error: null }); const found = [], loose = new Map(), seen = new Set(), readable = [];
+    for (const kind of ['shows', 'movies']) for (const root of roots[kind]) { try { for await (const rel of walk(root)) { const file = path.join(root, rel); if (SUBS.test(rel)) (loose.get(path.dirname(file)) || loose.set(path.dirname(file), []).get(path.dirname(file))).push(file); else found.push({ kind, root, rel, file }); } readable.push(root); } catch (e) { this.state.error = `Cannot read ${root}: ${e.code || e.message}`; } }
     this.state.total = found.length;
     const byPath = new Map([...this.items.values()].filter(i => i.path).map(i => [i.path, i])), jobs = [...found];
     await Promise.all([1, 2, 3].map(async () => { for (let f; (f = jobs.shift());) { try { await this.take(f, byPath, seen); } catch (e) { this.log(`Skipped ${f.rel}: ${e.message.split('\n')[0]}`); } this.state.done++; if (this.state.done % 10 === 0) this.index(); } }));
@@ -72,6 +81,7 @@ export class Library {
     // A drive that is not mounted must never empty the library.
     for (const i of [...this.items.values()]) if (i.path && !seen.has(i.path) && readable.some(r => i.path.startsWith(`${r}/`)) && found.some(f => readable.includes(f.root) && i.path.startsWith(`${f.root}/`))) this.drop(i.id);
     const used = new Set([...this.items.values()].filter(i => i.type === 'Episode').map(i => i.series)); for (const i of [...this.items.values()]) if (i.type === 'Series' && !used.has(i.id)) this.drop(i.id);
+    for (const i of [...this.items.values()]) if (i.path && seen.has(i.path)) { const side = await beside(i.path, loose.get(path.dirname(i.path)) || []); if (JSON.stringify(side) !== JSON.stringify(i.side || [])) this.put({ ...i, side }); }
     this.index(); for (const i of [...this.items.values()]) if (i.type !== 'Episode') await this.describe(i).catch(e => this.log(`No details for ${i.name}: ${e.message}`)); this.index();
   }
   async take({ kind, root, rel, file }, byPath, seen) {

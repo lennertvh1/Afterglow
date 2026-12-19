@@ -18,7 +18,7 @@ concurrency:
 jobs:
   image:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
 
@@ -28,6 +28,7 @@ jobs:
 
       - name: Test
         run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg >/dev/null
           npm ci --no-audit --no-fund
           npm test
           npm run build

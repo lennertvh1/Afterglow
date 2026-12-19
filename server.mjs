@@ -80,7 +80,7 @@ function proxy(req, res, url, opts = {}) {
 }
 
 async function jf(token, p, { method = 'GET', body } = {}) {
-  if (OWN) { const who = own.auth.readTicket(token), u = new URL(p, 'http://own'); if (!who) throw new HttpError(401, 'Your session has expired.'); return own.call(who.id, method, u.pathname, u.searchParams, body); }
+  if (OWN) { const who = own.auth.readTicket(token), u = new URL(p, 'http://own'); if (!who) throw new HttpError(401, 'Your session has expired.'); return own.call(who.id, method, u.pathname, u.searchParams, body, token); }
   const r = await fetch(`${JELLYFIN.origin}${basePath}${p}`, {
     method, body: body && JSON.stringify(body),
     headers: { ...(body ? { 'content-type': 'application/json' } : {}), authorization: `MediaBrowser Client="Afterglow", Device="Server", DeviceId="afterglow-server", Version="1.0.0", Token="${token}"` },
@@ -94,6 +94,7 @@ async function jf(token, p, { method = 'GET', body } = {}) {
 
 // --- Casting: the server talks to the TV, the browser is the remote ---
 const castIo = {
+  fmp4: OWN,
   port: PORT, call: jf, seen: (user, kind, body, tv) => activity.playback(user, kind, body, tv).catch(() => {}),
   autoplay: id => settings.data[id]?.autoplay !== false,
   directUrl: (item, src, play, token) => `/jf/Videos/${item.Id}/stream.${src.Container?.split(',')[0] || 'mp4'}?static=true&mediaSourceId=${src.Id}&playSessionId=${play.PlaySessionId}&deviceId=afterglow-server&ApiKey=${token}`,
@@ -285,4 +286,4 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 0;
 server.listen(PORT, () => console.log(`Afterglow is running on port ${PORT}${OWN ? '' : `, Jellyfin at ${JELLYFIN.origin}${basePath}`}`));
 if (own) own.start();
-for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await Promise.allSettled([stopAll(), activity.flush(), follows.save(), settings.save(), maze.cache.save()]); process.exit(0); });
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await Promise.allSettled([stopAll(), own?.stop(), activity.flush(), follows.save(), settings.save(), maze.cache.save()]); process.exit(0); });

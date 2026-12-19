@@ -6,10 +6,19 @@ services:
     network_mode: host # needed to find TVs on the network
     environment:
       PORT: 8421
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
       # PUBLIC_URL: https://tv.example.com # your https address, for passkeys
     volumes:
       - afterglow-next-data:/data
       - /path/to/media:/media:ro # you choose the folders for shows and movies in the app
       # - /another/disk:/media/disk2:ro
+    # With an NVIDIA graphics card (needs the NVIDIA Container Toolkit); remove this part otherwise.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 volumes:
   afterglow-next-data:

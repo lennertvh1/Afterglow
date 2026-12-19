@@ -9,9 +9,14 @@ COPY own ./own
 COPY public ./public
 RUN node build.mjs && mkdir /data
 
-FROM node:24-alpine
+FROM node:24-trixie-slim
 WORKDIR /app
-RUN apk add --no-cache ffmpeg
+# The ffmpeg build of the Jellyfin project: converts with the graphics card, HDR included.
+ARG TARGETARCH
+ARG FFMPEG=8.1.3-1
+ADD https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v${FFMPEG}/jellyfin-ffmpeg8_${FFMPEG}-trixie_${TARGETARCH}.deb /tmp/ffmpeg.deb
+RUN apt-get update && apt-get install -y --no-install-recommends /tmp/ffmpeg.deb && rm -rf /tmp/ffmpeg.deb /var/lib/apt/lists/* \
+  && ln -s /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/lib/jellyfin-ffmpeg/ffprobe /usr/local/bin/
 ENV NODE_ENV=production PORT=8420 DATA_DIR=/data
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/webauthn.bundle.mjs ./
@@ -21,5 +26,5 @@ COPY own ./own
 USER node
 VOLUME /data
 EXPOSE 8420
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD wget -qO- http://127.0.0.1:${PORT}/api/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "server.mjs"]

@@ -57,7 +57,7 @@ export function Player({ id }) {
       const r = await api.playback(id, { DeviceProfile: profile(q), MaxStreamingBitrate: q, MediaSourceId: first?.Id, AudioStreamIndex: audio ?? undefined, SubtitleStreamIndex: sub ?? undefined, EnableDirectPlay: !custom && !s.noDirect, EnableDirectStream: true, EnableTranscoding: true, AllowVideoStreamCopy: !s.noCopy, AllowAudioStreamCopy: !s.noCopy, AutoOpenLiveStream: true });
       if (n !== s.n) return;
       const m = r.MediaSources?.[0];
-      if (!m || r.ErrorCode) throw new Error(r.ErrorCode === 'NotAllowed' ? 'Your account is not allowed to play this.' : r.ErrorCode === 'NeedsConversion' ? 'Your browser cannot play this file as it is. Converting while you watch is not built in yet.' : 'This file cannot be played.');
+      if (!m || r.ErrorCode) throw new Error(r.ErrorCode === 'NotAllowed' ? 'Your account is not allowed to play this.' : r.ErrorCode === 'NotFound' ? 'The file is not there right now. Is the drive connected?' : 'This file cannot be played.');
       const direct = m.SupportsDirectPlay && !m.TranscodingUrl, a = audio ?? m.DefaultAudioStreamIndex, want = sub ?? m.DefaultSubtitleStreamIndex ?? -1;
       Object.assign(s, { source: { ...m, DefaultAudioStreamIndex: base ?? m.DefaultAudioStreamIndex }, session: r.PlaySessionId, audio: a, sub: want, method: direct ? 'DirectPlay' : m.TranscodingInfo || !m.SupportsDirectStream ? 'Transcode' : 'DirectStream', q });
       setSrc(m); setSel({ audio: a, sub: want, q }); setDur((m.RunTimeTicks || 0) / ticks);
