@@ -25,7 +25,7 @@ The `next` image can run on its own, in one container: [`compose.standalone.yaml
 - TV app for Android TV and Google TV, in [`tv-app`](tv-app): open `your-server:8421/tv` with the Downloader app on the TV. The app finds the server and shows a code that you approve on your phone. It plays your files itself, with HDR and surround sound where the TV supports them.
 - Made ready in advance, with low priority and never while someone is watching: pictures on the timeline, and where intros and credits are. Intros are found by comparing the sound of the episodes of a season.
 - New files appear within a minute. On network folders that do not report changes it can take 15 minutes.
-- Artwork: the owner can choose another background, poster or logo on the page of a show.
+- Artwork: the owner can choose another background or poster on the page of a show.
 - Forgot the owner password? `docker exec -i afterglow-next node server.mjs reset-password <name>`, type the new password, then Ctrl+D.
 
 ## Good to know

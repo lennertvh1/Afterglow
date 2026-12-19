@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, avatar, backdrop, face, logo, login, logout, own as alone, peek, poster, put, session, still } from './api.js';
+import { api, avatar, backdrop, face, login, logout, own as alone, peek, poster, put, session, still } from './api.js';
 import { Filling } from './account.jsx';
 import { castMenu } from './cast.jsx';
 import { isTv } from './tv.js';
@@ -65,8 +65,7 @@ function Rail({ title, link, children }) {
     <div class="track" ref={ref} onScroll={measure}>{children}</div></section>;
 }
 
-const Title = ({ i, as: H = 'h1' }) => { const name = i.SeriesName || i.Name, src = logo(i), [ok, setOk] = useState(true); useEffect(() => setOk(true), [src]);
-  return <H class="title">{src && ok ? <img src={src} alt={name} onError={() => setOk(false)} /> : <span class={name.length > 18 ? 'long' : ''}>{name}</span>}</H>; };
+const Title = ({ i, as: H = 'h1' }) => { const name = i.SeriesName || i.Name; return <H class="title"><span class={name.length > 18 ? 'long' : ''}>{name}</span></H>; };
 
 // The stage: sharp artwork in a rounded frame, with the same image blurred all around it.
 function Stage({ i, children, side, detail }) {
@@ -224,7 +223,7 @@ export function Search() {
 
 // ---------- Title page ----------
 // The owner can choose other artwork when the automatic pick is not nice.
-const ARTS = [['backdrop', 'Background'], ['poster', 'Poster'], ['logo', 'Logo']];
+const ARTS = [['backdrop', 'Background'], ['poster', 'Poster']];
 function Artwork({ i, close }) {
   const ref = useRef(), [d, setD] = useState(null), [kind, setKind] = useState('backdrop'), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
   useEffect(() => { ref.current.showModal(); api.artwork(i.Id).then(setD).catch(e => setErr(e.message)); }, []);
