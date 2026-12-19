@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, avatar, backdrop, face, logo, login, logout, peek, poster, put, session, still } from './api.js';
-import { castMenu, useCast } from './cast.jsx';
+import { castMenu } from './cast.jsx';
 import { A, Icon, Mark, Problem, addDays, airDay, back, cap, code, dayLong, dayShort, epCode, go, hm, iso, left, menuAt, menuOn, monthShort, monthYear, progress, relDay, runtime, toast, until, useData, useRoom } from './lib.jsx';
 
 const href = i => i.Type === 'Episode' ? `/title/${i.SeriesId || i.Id}` : `/title/${i.Id}`;
@@ -221,7 +221,6 @@ export function Search() {
 
 // ---------- Title page ----------
 export function Detail({ id }) {
-  const tv = useCast();
   const { data: i, error, reload, mutate } = useData(`item:${session.user.id}:${id}`, () => api.item(id));
   const { data: like } = useData(`like:${session.user.id}:${id}`, () => api.similar(id).catch(() => []));
   const { data: next } = useData(`next:${session.user.id}:${id}`, async () => i?.Type === 'Movie' ? null : (await api.nextUp(id).catch(() => []))[0] || null);
@@ -239,7 +238,7 @@ export function Detail({ id }) {
       <p class="line">{years && <span>{years}</span>}{!series && i.RunTimeTicks && <span>{runtime(i.RunTimeTicks)}</span>}{i.CommunityRating && <span><Icon n="star" s={15} />{i.CommunityRating.toFixed(1)}</span>}{i.OfficialRating && <span>{i.OfficialRating}</span>}{vid?.Width >= 3800 && <span>4K</span>}{vid?.VideoRange === 'HDR' && <span>HDR</span>}</p>
       <div class="acts">
         {target && <A class="btn main big" href={watch(target)}><Icon n="play" />{started ? 'Resume' : 'Play'}{series && <small>{epCode(target)}</small>}</A>}
-        {target && tv.devices.length > 0 && <button class="btn big alt" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, target.Id)}><Icon n="cast" /><span>Play on TV</span></button>}
+        {target && <button class="btn big alt" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, target.Id)}><Icon n="cast" /><span>Play on TV</span></button>}
         <button class="btn big alt" aria-pressed={!!i.UserData?.IsFavorite} onClick={() => mark('favorite', 'IsFavorite')}><Icon n="heart" /><span>{i.UserData?.IsFavorite ? 'In your list' : 'Add to list'}</span></button>
         <button class="btn big alt" aria-pressed={!!i.UserData?.Played} onClick={() => mark('played', 'Played')}><Icon n="check" /><span>{i.UserData?.Played ? 'Watched' : 'Mark as watched'}</span></button></div>
     </Stage>

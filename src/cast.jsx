@@ -5,24 +5,42 @@ import { A, Icon, epCode, menuAt, toast } from './lib.jsx';
 import { pickStreams } from './settings.js';
 import { SeekBar } from './player-ui.jsx';
 
-let state = null, devices = [], got = 0, timer; const subs = new Set(), emit = () => subs.forEach(f => f());
-export const casting = () => state;
+let state = null, devices = [], target = null, got = 0, timer, retry; const subs = new Set(), emit = () => subs.forEach(f => f());
+// The TV that new titles go to: the one that is playing, or the one picked in the menu bar.
+export const aimedAt = () => state?.device || target;
 function take(s) { const was = state?.item?.Id; state = s; got = performance.now(); emit(); if (was && was !== s?.item?.Id) dispatchEvent(new Event('afterglow:seen')); clearTimeout(timer); if (s) timer = setTimeout(poll, document.hidden ? 8000 : 2000); }
 async function poll() { if (!session.user) return take(null); try { take(await server('/cast')); } catch { clearTimeout(timer); timer = setTimeout(poll, 6000); } }
 async function scan() { if (!session.user) return []; devices = await server('/cast/devices'); emit(); return devices; }
-let who = null; const start = () => { if (session.user?.id === who) return; who = session.user?.id; state = null; devices = []; emit(); if (who) { poll(); scan().catch(() => {}); } };
-session.subscribe(start); start(); document.addEventListener('visibilitychange', () => !document.hidden && state && poll());
+// A TV can be asleep or the server restarting, so keep looking for a while.
+function look(wait = 4000) { clearTimeout(retry); scan().catch(() => []).then(() => { if (!devices.length && wait < 120000) retry = setTimeout(look, wait, wait * 2); }); }
+let who = null; const start = () => { if (session.user?.id === who) return; who = session.user?.id; state = target = null; devices = []; emit(); clearTimeout(retry); if (who) { poll(); look(); } };
+session.subscribe(start); start(); document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (state) poll(); if (!devices.length) look(); });
 
-export function useCast() { const [, set] = useState(0); useEffect(() => { const f = () => set(n => n + 1); subs.add(f); return () => subs.delete(f); }, []); return { state, devices }; }
+export function useCast() { const [, set] = useState(0); useEffect(() => { const f = () => set(n => n + 1); subs.add(f); f(); return () => subs.delete(f); }, []); return { state, devices, target }; }
 export async function castTo(dev, itemId, o) {
   toast(`Starting on ${dev.name}`);
   try { const p = o || await api.item(itemId).then(i => ({ at: (i.UserData?.PlaybackPositionTicks || 0) / 1e7, ...pickStreams(i.MediaSources?.[0]) })); take(await server('/cast', null, { method: 'POST', body: { device: dev.id, itemId, ...p } })); return true; } catch (e) { toast(e.message); poll(); return false; }
 }
-export const control = async (action, value) => { try { take(await server('/cast', null, { method: 'POST', body: { action, value } })); } catch (e) { toast(e.message); poll(); } };
+export const control = async (action, value) => { if (action === 'stop') { target = null; emit(); } try { take(await server('/cast', null, { method: 'POST', body: { action, value } })); } catch (e) { toast(e.message); poll(); } };
 // Opens the list of TVs. Looks again if none were found earlier.
+async function tvs() {
+  if (devices.length) { scan().catch(() => {}); return devices; }
+  toast('Looking for TVs'); let list; try { list = await scan(); } catch (e) { toast(e.message); return []; }
+  toast(list.length ? '' : 'No Chromecast or Android TV found. Is the TV on, and on the same network as the server?'); return list;
+}
+// Menu bar: pick a TV first, then everything you play goes there.
+export async function castPick(el) {
+  const list = await tvs(); if (!list.length) return; const on = aimedAt();
+  menuAt(el, () => ({ title: on ? `Connected to ${on.name}` : 'Play on', items: [
+    ...list.filter(d => d.id !== on?.id).map(d => ({ icon: 'cast', label: d.name, run: () => { const i = state?.item; target = d; emit(); if (i) castTo(d, i.Id, { at: state.pos }); else toast(`Connected to ${d.name}. Choose something to watch.`); } })),
+    on && list.length > 1 && '-', on && { icon: 'x', label: state ? `Stop on ${on.name}` : `Disconnect from ${on.name}`, run: () => { if (state) control('stop'); else { target = null; emit(); } } }] }));
+}
+export function CastButton() {
+  const { state: s, target: t } = useCast(), on = s?.device || t;
+  return <button class="ico tv" data-on={!!on} aria-haspopup="menu" aria-label={on ? `Connected to ${on.name}` : 'Play on TV'} onClick={e => castPick(e.currentTarget)}><Icon n="cast" /></button>;
+}
 export async function castMenu(el, itemId, get, done) {
-  let list = devices; if (!list.length) { toast('Looking for TVs'); try { list = await scan(); } catch (e) { return toast(e.message); } toast(''); } else scan().catch(() => {});
-  if (!list.length) return toast('No Chromecast or Android TV found on this network');
+  const list = await tvs(); if (!list.length) return;
   menuAt(el, () => ({ title: 'Play on', items: [...list.map(d => ({ icon: 'cast', label: d.name, run: async () => { const o = get?.(); if (await castTo(d, itemId, o)) done?.(); } })), state && '-', state && { icon: 'x', label: `Stop on ${state.device.name}`, run: () => control('stop') }] }));
 }
 

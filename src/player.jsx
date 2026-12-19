@@ -2,7 +2,7 @@ import Hls from 'hls.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, backdrop, deviceId, forget, prefs, session } from './api.js';
 import { Icon, back, epCode, go, ticks, useRoom } from './lib.jsx';
-import { castMenu, useCast } from './cast.jsx';
+import { castMenu } from './cast.jsx';
 import { Captions, NextCard, SeekBar } from './player-ui.jsx';
 import { change, pickStreams, remember, settings, useSettings } from './settings.js';
 
@@ -35,7 +35,7 @@ export function Player({ id }) {
   const [item, setItem] = useState(null), [next, setNext] = useState(null), [segs, setSegs] = useState([]), [src, setSrc] = useState(null), [err, setErr] = useState(null);
   const [t, setT] = useState(0), [dur, setDur] = useState(0), [buf, setBuf] = useState(0), [paused, setPaused] = useState(true), [wait, setWait] = useState(true), [vol, setVol] = useState(() => prefs.get('volume', 1)), [muted, setMuted] = useState(false);
   const [show, setShow] = useState(true), [menu, setMenu] = useState(null), [sel, setSel] = useState({ audio: null, sub: -1, q: prefs.get('quality', QUALITY[0][0]) }), [drag, setDrag] = useState(null), [noNext, setNoNext] = useState(false), [cap, setCap] = useState(null), [ended, setEnded] = useState(false);
-  const cfg = useSettings(), tv = useCast();
+  const cfg = useSettings();
   useRoom(item && backdrop(item, 160));
 
   const body = () => { const s = S.current; return { ItemId: id, MediaSourceId: s.source?.Id, PlaySessionId: s.session, PositionTicks: Math.round((s.pos || 0) * ticks), IsPaused: video.current?.paused ?? true, IsMuted: video.current?.muted ?? false, VolumeLevel: Math.round((video.current?.volume ?? 1) * 100), AudioStreamIndex: s.audio, SubtitleStreamIndex: s.sub, PlayMethod: s.method, CanSeek: true, RepeatMode: 'RepeatNone' }; };
@@ -137,7 +137,7 @@ export function Player({ id }) {
         <span class="vol"><button class="ico" onClick={() => { video.current.muted = !muted; }} aria-label={muted ? 'Unmute' : 'Mute'}><Icon n={muted || !vol ? 'mute' : 'vol'} /></button><input type="range" min="0" max="1" step=".02" value={muted ? 0 : vol} style={{ '--p': `${(muted ? 0 : vol) * 100}%`, '--b': 0 }} aria-label="Volume" onInput={e => volume(+e.target.value)} /></span>
         <span class="gap" />{next && <button class="ico" onClick={toNext} aria-label="Next episode"><Icon n="next" /></button>}
         <button class="ico" aria-expanded={menu === 'tracks'} onClick={() => setMenu(menu === 'tracks' ? null : 'tracks')} aria-label="Subtitles and audio"><Icon n="subs" /></button><button class="ico" aria-expanded={menu === 'q'} onClick={() => setMenu(menu === 'q' ? null : 'q')} aria-label="Quality"><Icon n="gear" /></button>
-        {tv.devices.length > 0 && <button class="ico" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, id, () => { video.current.pause(); stop(); return { at: S.current.pos || 0, audio: S.current.audio, sub: S.current.sub }; }, leave)} aria-label="Play on TV"><Icon n="cast" /></button>}
+        <button class="ico" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, id, () => { video.current.pause(); stop(); return { at: S.current.pos || 0, audio: S.current.audio, sub: S.current.sub }; }, leave)} aria-label="Play on TV"><Icon n="cast" /></button>
         {document.pictureInPictureEnabled && <button class="ico nomob" onClick={() => document.pictureInPictureElement ? document.exitPictureInPicture() : video.current.requestPictureInPicture().catch(() => {})} aria-label="Picture in picture"><Icon n="pip" /></button>}<button class="ico" onClick={full} aria-label="Full screen"><Icon n="full" /></button></div>
       {menu === 'tracks' && <div class="menu"><div><h2>Subtitles</h2>{[{ Index: -1 }, ...streams('Subtitle')].map(s => <button key={s.Index} aria-pressed={sel.sub === s.Index} onClick={() => choose('sub', s.Index)}>{s.Index < 0 ? 'Off' : streamName(s)}</button>)}</div><div><h2>Subtitle size</h2>{[[80, 'Small'], [100, 'Normal'], [125, 'Large'], [150, 'Extra large']].map(([v, n]) => <button key={v} aria-pressed={cfg.subSize === v} onClick={() => change('subSize', v)}>{n}</button>)}</div><div><h2>Audio</h2>{streams('Audio').map(s => <button key={s.Index} aria-pressed={sel.audio === s.Index} onClick={() => choose('audio', s.Index)}>{streamName(s)}</button>)}</div></div>}
       {menu === 'q' && <div class="menu"><div><h2>Quality</h2>{QUALITY.map(([v, n]) => <button key={v} aria-pressed={sel.q === v} onClick={() => choose('q', v)}>{n}</button>)}</div><div><h2>Autoplay next</h2>{[[true, 'On'], [false, 'Off']].map(([v, n]) => <button key={n} aria-pressed={cfg.autoplay === v} onClick={() => change('autoplay', v)}>{n}</button>)}</div></div>}
