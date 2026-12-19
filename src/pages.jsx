@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, avatar, backdrop, face, logo, login, logout, own as alone, peek, poster, put, session, still } from './api.js';
 import { Filling } from './account.jsx';
 import { castMenu } from './cast.jsx';
+import { isTv } from './tv.js';
 import { A, Icon, Mark, Problem, addDays, airDay, back, cap, code, dayLong, dayShort, epCode, go, hm, iso, left, menuAt, menuOn, monthShort, monthYear, progress, relDay, runtime, toast, until, useData, useRoom } from './lib.jsx';
 
 const href = i => i.Type === 'Episode' ? `/title/${i.SeriesId || i.Id}` : `/title/${i.Id}`;
@@ -36,7 +37,7 @@ const menuFor = (i, inShow) => () => {
   const season = i.ParentIndexNumber === 0 ? 'specials' : `season ${i.ParentIndexNumber}`;
   return { title: ep ? `${epCode(i)} ${i.Name}` : i.Name, items: [
     { icon: 'play', label: begun ? 'Resume' : 'Play', run: () => go(watch(i)) }, begun && { icon: 'undo', label: 'Play from the beginning', run: () => go(`${watch(i)}?restart=1`) },
-    { icon: 'cast', label: 'Play on TV', run: () => castMenu(document.querySelector('.find'), i.Id) },
+    !isTv && { icon: 'cast', label: 'Play on TV', run: () => castMenu(document.querySelector('.find'), i.Id) },
     !inShow && { icon: 'info', label: ep ? 'Go to show' : 'Details', run: () => go(href(i)) }, !ep && listItem(i), '-',
     { icon: on ? 'check' : 'undo', label: on ? 'Mark as watched' : 'Mark as unwatched', run: () => setPlayed([i.Id], on, `${name} marked as ${on ? 'watched' : 'unwatched'}`) },
     on && begun && { icon: 'x', label: 'Remove from Continue watching', run: async () => { try { await api.played(i.Id, false); changed(); toast(`${name} removed`); } catch (e) { toast(e.message); } } },
@@ -240,7 +241,7 @@ export function Detail({ id }) {
       <p class="line">{years && <span>{years}</span>}{!series && i.RunTimeTicks && <span>{runtime(i.RunTimeTicks)}</span>}{i.CommunityRating && <span><Icon n="star" s={15} />{i.CommunityRating.toFixed(1)}</span>}{i.OfficialRating && <span>{i.OfficialRating}</span>}{vid?.Width >= 3800 && <span>4K</span>}{vid?.VideoRange === 'HDR' && <span>HDR</span>}</p>
       <div class="acts">
         {target && <A class="btn main big" href={watch(target)}><Icon n="play" />{started ? 'Resume' : 'Play'}{series && <small>{epCode(target)}</small>}</A>}
-        {target && <button class="btn big alt" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, target.Id)}><Icon n="cast" /><span>Play on TV</span></button>}
+        {target && !isTv && <button class="btn big alt" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, target.Id)}><Icon n="cast" /><span>Play on TV</span></button>}
         <button class="btn big alt" aria-pressed={!!i.UserData?.IsFavorite} onClick={() => mark('favorite', 'IsFavorite')}><Icon n="heart" /><span>{i.UserData?.IsFavorite ? 'In your list' : 'Add to list'}</span></button>
         <button class="btn big alt" aria-pressed={!!i.UserData?.Played} onClick={() => mark('played', 'Played')}><Icon n="check" /><span>{i.UserData?.Played ? 'Watched' : 'Mark as watched'}</span></button></div>
     </Stage>
