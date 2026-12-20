@@ -3,6 +3,7 @@ import { logout, own, prefs, session } from './api.js';
 import { A, toast } from './lib.jsx';
 import { LANGUAGES, change, useSettings } from './settings.js';
 import { AccountSettings } from './account.jsx';
+import { desk, isOffline } from './desk.js';
 import { captionStyle } from './player-ui.jsx';
 
 const Row = ({ title, help, children }) => <div class="row"><div><h3>{title}</h3>{help && <p class="sub">{help}</p>}</div>{children}</div>;
@@ -48,6 +49,6 @@ export function Settings() {
       <Pick title="Colour" value={s.subColor} onPick={v => set('subColor', v)} options={[['white', 'White'], ['yellow', 'Yellow']]} />
       <Switch k="subBg" title="Background behind subtitles" />
     </section>
-    {own.state ? <AccountSettings /> : <section class="panel"><h2>Account</h2><Row title={session.user.name} help="Settings are saved to your account and follow you to other devices."><span class="acts"><A class="btn small" href="/who">Switch user</A><button class="btn small" onClick={logout}>Sign out</button></span></Row></section>}
+    {isOffline() ? <section class="panel"><h2>Account</h2><Row title={session.user.name} help="You are offline. Profiles, security and the library are back when you are connected."><button class="btn small" onClick={() => desk.go('online').catch(e => toast(e.message))}>Try to connect</button></Row></section> : own.state ? <AccountSettings /> : <section class="panel"><h2>Account</h2><Row title={session.user.name} help="Settings are saved to your account and follow you to other devices."><span class="acts"><A class="btn small" href="/who">Switch user</A><button class="btn small" onClick={logout}>Sign out</button></span></Row></section>}
   </div></div>;
 }

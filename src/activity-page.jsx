@@ -11,7 +11,7 @@ function Row({ e, people }) {
   const name = e.series || e.title, ep = e.series ? `${code(e.season, e.episode)} ${e.title}` : '', to = e.itemId && `/title/${e.seriesId || e.itemId}`, img = e.image || (e.itemId && `/jf/Items/${e.seriesId || e.itemId}/Images/Primary?maxWidth=180&quality=85`);
   const full = e.dur && e.to / e.dur > .9, many = e.count > 1 && things(e.count, 'episode');
   const [icon, head, sub] = {
-    play: () => ['play', name, `${[ep, e.live ? (e.paused ? 'paused' : 'watching now') : `${full ? 'finished, ' : ''}watched ${span(e.watched)}`, `${/ on /.test(e.device) ? 'in' : 'on'} ${e.device}`].filter(Boolean).join(', ')}`],
+    play: () => ['play', name, `${[ep, e.live ? (e.paused ? 'paused' : 'watching now') : `${full ? 'finished, ' : ''}watched ${span(e.watched)}`, `${/ on /.test(e.device) ? 'in' : 'on'} ${e.device}${e.offline ? ' without a connection' : ''}`].filter(Boolean).join(', ')}`],
     watched: () => ['check', name, `${cap([many || ep, `marked as ${e.on ? 'watched' : 'unwatched'}`].filter(Boolean).join(' '))}`],
     list: () => ['heart', name, e.on ? 'Added to my list' : 'Removed from my list'],
     follow: () => ['cal', name, e.on ? 'Followed in the calendar' : 'Unfollowed in the calendar'],

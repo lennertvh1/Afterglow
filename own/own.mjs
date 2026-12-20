@@ -27,7 +27,7 @@ async function body(req, max = 262144) {
 export class Own {
   constructor({ data, folders, maze, tmdb, publicUrl, trustProxy, deviceName, activity, onProfileGone, log, probeFile, fetchFn = fetch }) {
     this.db = openDb(path.join(data, 'afterglow.db')); this.art = path.join(data, 'artwork'); this.deviceName = deviceName; this.activity = activity; this.onProfileGone = onProfileGone || (() => {}); this.fetchFn = fetchFn; this.trustProxy = trustProxy;
-    this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log }); this.lastFile = 0;
+    this.db.run('CREATE TABLE IF NOT EXISTS synced(id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT'); this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log }); this.lastFile = 0;
     this.prep = new Prep({ db: this.db, dir: path.join(data, 'thumbnails'), gpu: () => this.streams.gpu, busy: () => this.streams.busy || Date.now() - this.lastFile < 60000, log }); this.watcher = new Watcher(() => this.look());
     this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.tmdb = new Tmdb(this.db, tmdb || {}); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb: this.tmdb, log, probeFile }); this.downloads = new Downloads({ db: this.db, dir: path.join(data, 'downloads'), lib: this.lib, gpu: () => this.streams.gpu, log, side: async i => { const out = []; for (const s of (i.side || []).slice(0, 12)) { const f = await this.subs.file(i, s.Index).catch(() => null); if (f) out.push({ path: f, Language: s.Language }); } return out; } });
   }
@@ -113,8 +113,28 @@ export class Own {
     if (p === '/options' && m === 'POST') return json(res, 200, D.options((await body(req)).ids));
     if (p === '' && m === 'POST') { const b = await body(req), ids = await D.ask(u.id, b.ids, String(b.quality), this.ctx(req).device); return json(res, 200, { ids }); }
     if (p === '' && m === 'DELETE') { await D.clear(u.id); return json(res, 200, { ok: true }); }
+    if (p === '/sync' && m === 'POST') return json(res, 200, await this.sync(u, await body(req), this.ctx(req).device));
     if ((k = p.match(/^\/([0-9a-f]{32})$/)) && m === 'DELETE') { await D.cancel(u.id, k[1]); return json(res, 200, { ok: true }); }
     throw new Refused(404, 'Not found.');
+  }
+
+  // ---------- Watched without a connection ----------
+  // The desktop app sends what was watched offline and gets back where everything stands. The newest always wins:
+  // an episode that was watched further on the TV in the meantime is not set back.
+  async sync(u, b, device) {
+    if (b.profile !== u.id) throw new Refused(409, 'Another profile is active.');
+    const events = Array.isArray(b.events) ? b.events.slice(0, 200) : [], items = Array.isArray(b.items) ? b.items.slice(0, 5000).filter(x => HEX.test(x)) : [], done = [], act = this.activity(), num = (v, max) => Math.max(0, Math.min(max, Number(v) || 0));
+    for (const e of events.filter(e => e && HEX.test(e.id) && HEX.test(e.item)).sort((x, y) => num(y.age, 1e12) - num(x.age, 1e12))) {
+      done.push(e.id); if (this.db.get('SELECT 1 AS x FROM synced WHERE id=?', e.id)) continue;
+      // How long ago, not when: the clock of a laptop can be wrong.
+      const at = Math.round(Date.now() - num(e.age, 366 * 864e5)), i = this.lib.items.get(e.item), len = i?.media?.duration; this.db.run('INSERT INTO synced VALUES(?,?)', e.id, Date.now()); if (!len) continue;
+      const r = this.db.get('SELECT * FROM progress WHERE profile=? AND item=?', u.id, i.id), newer = (r?.last || 0) > at, pos = Math.round(num(e.pos, len));
+      if (typeof e.played === 'boolean') { if (!newer) this.set(u.id, i.id, { played: +e.played, pos: 0, last: at }); continue; }
+      if (!newer) { if (pos > len * .92) this.set(u.id, i.id, { played: 1, pos: 0, last: at, count: (r?.count || 0) + 1 }); else if (pos >= 30) this.set(u.id, i.id, { pos, played: 0, last: at }); }
+      const watched = Math.round(num(e.seconds, 86400)); if (act && watched >= 15) await act.offline(u, i.id, { at: Math.round(at - num(e.length, 864e5)), end: at, from: Math.round(num(e.from, len)), to: pos, watched, device });
+    }
+    this.db.run('DELETE FROM synced WHERE at<?', Date.now() - 400 * 864e5);
+    const marks = this.marks(u.id), data = {}; for (const id of items) { const i = this.lib.items.get(id); if (i) data[id] = this.data(i, marks); } return { done, data };
   }
 
   // ---------- Watch history from Jellyfin ----------

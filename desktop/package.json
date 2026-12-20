@@ -1,0 +1,83 @@
+{
+  "name": "afterglow-desktop",
+  "productName": "Afterglow",
+  "description": "Your movies and shows, also without a connection",
+  "author": "Lennert <lennertvh1@users.noreply.github.com>",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "ui": "node -e \"const f=require('fs');f.rmSync('ui',{recursive:true,force:true});f.cpSync('../dist','ui',{recursive:true})\"",
+    "start": "npm run ui && electron .",
+    "pack": "npm run ui && electron-builder --publish never"
+  },
+  "build": {
+    "appId": "io.github.lennertvh1.afterglow",
+    "directories": {
+      "output": "out",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.mjs",
+      "shelf.mjs",
+      "queue.mjs",
+      "preload.cjs",
+      "start.html",
+      "start.js",
+      "ui/**"
+    ],
+    "electronLanguages": [
+      "en",
+      "en-US"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/win.png",
+      "artifactName": "Afterglow-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/mac.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "category": "public.app-category.entertainment",
+      "artifactName": "Afterglow-Mac-${arch}.${ext}",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Afterglow looks for your own server on your home network."
+      }
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  }
+}

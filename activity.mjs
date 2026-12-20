@@ -4,6 +4,7 @@ const MAX = 5000, TICKS = 1e7;
 
 export function browserName(ua = '') {
   const tv = /AfterglowTV\/[\d.]+ \(([\w .+-]{1,40})\)/.exec(ua); if (tv) return tv[1];
+  const pc = /AfterglowDesktop\/[\d.]+ \((Windows|Mac|Linux)\)/.exec(ua); if (pc) return `Afterglow on ${pc[1]}`;
   const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? (/Mobile/.test(ua) ? 'Android phone' : 'Android') : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : '';
   const app = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\/|FxiOS/.test(ua) ? 'Firefox' : /Chrome\/|CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
   return app && os ? `${app} on ${os}` : app || os || 'Unknown device';
@@ -47,6 +48,8 @@ export class Activity {
     if (s.entry.id) this.save(kind === '/Stopped' ? 1000 : 30000);
     if (kind === '/Stopped') this.live.delete(key);
   }
+  // Watched without a connection, reported afterwards.
+  async offline(user, itemId, o) { const i = await this.item(user, itemId).catch(() => null); if (i) this.add(user, 'play', { ...i, ...o, offline: true }); }
   // Marking a season sends one request per episode; show that as one line.
   async mark(user, kind, on, itemId) {
     const i = await this.item(user, itemId).catch(() => null); if (!i) return;

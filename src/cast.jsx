@@ -1,4 +1,5 @@
 // Remote control for a TV. The server does the casting, see cast.mjs.
+import { isOffline } from './desk.js';
 import { useEffect, useState } from 'preact/hooks';
 import { api, put, peek, server, session, still, poster } from './api.js';
 import { A, Icon, epCode, menuAt, toast } from './lib.jsx';
@@ -9,10 +10,10 @@ let state = null, devices = [], target = null, got = 0, timer, retry; const subs
 // The TV that new titles go to: the one that is playing, or the one picked in the menu bar.
 export const aimedAt = () => state?.device || target;
 function take(s) { const was = state?.item?.Id; state = s; got = performance.now(); emit(); if (was && was !== s?.item?.Id) dispatchEvent(new Event('afterglow:seen')); clearTimeout(timer); if (s) timer = setTimeout(poll, document.hidden ? 8000 : 2000); }
-async function poll() { if (!session.user) return take(null); try { take(await server('/cast')); } catch { clearTimeout(timer); timer = setTimeout(poll, 6000); } }
+async function poll() { if (!session.user || isOffline()) return take(null); try { take(await server('/cast')); } catch { clearTimeout(timer); timer = setTimeout(poll, 6000); } }
 async function scan() { if (!session.user) return []; devices = await server('/cast/devices'); emit(); return devices; }
 // A TV can be asleep or the server restarting, so keep looking for a while.
-function look(wait = 4000) { clearTimeout(retry); scan().catch(() => []).then(() => { if (!devices.length && wait < 120000) retry = setTimeout(look, wait, wait * 2); }); }
+function look(wait = 4000) { clearTimeout(retry); if (isOffline()) return; scan().catch(() => []).then(() => { if (!devices.length && wait < 120000) retry = setTimeout(look, wait, wait * 2); }); }
 let who = null; const start = () => { if (session.user?.id === who) return; who = session.user?.id; state = target = null; devices = []; emit(); clearTimeout(retry); if (who) { poll(); look(); } };
 session.subscribe(start); start(); document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (state) poll(); if (!devices.length) look(); });
 

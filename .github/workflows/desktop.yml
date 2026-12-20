@@ -1,0 +1,66 @@
+name: Desktop app
+
+# Builds the app for Windows and macOS, starts the result on a real machine of each kind and publishes the test version.
+on:
+  push:
+    branches: [next]
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, exe: 'desktop/out/win-unpacked/Afterglow.exe', files: 'desktop/out/Afterglow-Setup.exe' }
+          - { os: macos-latest, exe: 'desktop/out/mac-arm64/Afterglow.app/Contents/MacOS/Afterglow', files: 'desktop/out/*.dmg' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Build
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ''
+        run: |
+          npm ci --no-audit --no-fund && npm run build
+          cd desktop && npm ci --no-audit --no-fund && npm version --no-git-tag-version "0.1.${{ github.run_number }}" && npm run pack
+      - name: Start it
+        run: node desktop/e2e/run.mjs "${{ matrix.exe }}"
+      - name: Check the Mac signature
+        if: runner.os == 'macOS'
+        run: for a in desktop/out/mac*/Afterglow.app; do codesign --verify --deep --strict --verbose=2 "$a"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'screens-${{ runner.os }}', path: e2e-out, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'app-${{ runner.os }}', path: '${{ matrix.files }}', if-no-files-found: error, retention-days: 5 }
+
+  publish:
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { pattern: 'app-*', merge-multiple: true, path: files }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view desktop-beta >/dev/null 2>&1 || gh release create desktop-beta --prerelease --target "$GITHUB_SHA" --title "Afterglow for Windows and macOS (test version)" --notes "Download movies and episodes and watch them without a connection; your progress goes back to your server. Needs the test version of the server. Windows: Afterglow-Setup.exe. Mac with an M chip: arm64. Mac with an Intel chip: x64. The app is not signed with a paid certificate, so Windows and macOS ask for confirmation the first time."
+          gh release upload desktop-beta files/* --clobber

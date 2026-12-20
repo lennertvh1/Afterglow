@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, backdrop, deviceId, forget, prefs, session } from './api.js';
 import { Icon, back, epCode, go, ticks, useRoom } from './lib.jsx';
 import { castMenu } from './cast.jsx';
+import { isOffline } from './desk.js';
 import { Captions, NextCard, SeekBar } from './player-ui.jsx';
 import { change, pickStreams, remember, settings, useSettings } from './settings.js';
 
@@ -49,6 +50,8 @@ export function Player({ id }) {
     const el = document.createElement('track'); el.kind = 'subtitles'; el.label = streamName(st); el.srclang = (st.Language || 'und').slice(0, 2); el.src = st.IsExternalUrl ? st.DeliveryUrl : `/jf${st.DeliveryUrl}`; el.default = true;
     v.appendChild(el); el.track.mode = 'hidden'; setCap(el.track); // drawn by Captions, so size, height and style are ours
   };
+  // A kept copy has every language in it; the app switches without loading again.
+  const sound = (source, index) => { const l = video.current.audioTracks, n = source.MediaStreams.filter(x => x.Type === 'Audio').findIndex(x => x.Index === index); if (!l || n < 0 || !l[n]) return false; for (let k = 0; k < l.length; k++) l[k].enabled = k === n; return true; };
   async function load({ at, audio, sub, q, autoplay = true }) {
     const s = S.current, n = s.n = (s.n || 0) + 1;
     stop(); tear(); setWait(true); setErr(null); s.pos = at;
@@ -63,7 +66,7 @@ export function Player({ id }) {
       setSrc(m); setSel({ audio: a, sub: want, q }); setDur((m.RunTimeTicks || 0) / ticks);
       const v = video.current, play = () => autoplay && v.play().catch(() => setPaused(true));
       const seek = () => { if (at > 1 && Math.abs(v.currentTime - at) > 2) v.currentTime = at; };
-      if (direct) { v.src = `/jf/Videos/${id}/stream.${m.Container?.split(',')[0] || 'mp4'}?static=true&mediaSourceId=${m.Id}&playSessionId=${r.PlaySessionId}&deviceId=${deviceId}&ApiKey=${session.user.token}${m.ETag ? `&tag=${m.ETag}` : ''}`; v.addEventListener('loadedmetadata', seek, { once: true }); play(); }
+      if (direct) { v.src = `/jf/Videos/${id}/stream.${m.Container?.split(',')[0] || 'mp4'}?static=true&mediaSourceId=${m.Id}&playSessionId=${r.PlaySessionId}&deviceId=${deviceId}&ApiKey=${session.user.token}${m.ETag ? `&tag=${m.ETag}` : ''}`; v.addEventListener('loadedmetadata', () => { if (m.Local) sound(m, a); seek(); }, { once: true }); play(); }
       else if (nativeHls) { v.src = `/jf${m.TranscodingUrl}`; v.addEventListener('loadedmetadata', seek, { once: true }); play(); }
       else {
         const h = s.hls = new Hls({ startPosition: at || 0, maxBufferLength: 40, maxMaxBufferLength: 90, backBufferLength: 60, manifestLoadingTimeOut: 30000, fragLoadPolicy: { default: { maxTimeToFirstByteMs: 40000, maxLoadTimeMs: 120000, timeoutRetry: { maxNumRetry: 3, retryDelayMs: 500, maxRetryDelayMs: 4000 }, errorRetry: { maxNumRetry: 5, retryDelayMs: 1000, maxRetryDelayMs: 8000 } } } });
@@ -109,6 +112,7 @@ export function Player({ id }) {
   });
   const choose = (k, val) => { const o = { at: S.current.pos, audio: sel.audio, sub: sel.sub, q: sel.q, [k]: val, autoplay: !video.current.paused }; setMenu(null); if (k === 'q') prefs.set('quality', val); else remember(k === 'sub' ? 'subs' : 'audio', src.MediaStreams.find(x => x.Index === val));
     const st = i => src.MediaStreams.find(x => x.Type === 'Subtitle' && x.Index === i), burned = i => i >= 0 && st(i)?.DeliveryMethod !== 'External';
+    if (k === 'audio' && src.Local) { if (sound(src, val)) { S.current.audio = val; setSel(s => ({ ...s, audio: val })); } return; }
     if (k === 'sub' && !burned(val) && !burned(sel.sub)) { S.current.sub = val; setSel(s => ({ ...s, sub: val })); caption(src, val); } else load(o); };
 
   const pos = drag ?? t, seg = segs.find(s => t >= s.StartTicks / ticks && t < s.EndTicks / ticks - 1), skip = seg && { Intro: 'Skip intro', Recap: 'Skip recap', Commercial: 'Skip ad' }[seg.Type];
@@ -128,7 +132,7 @@ export function Player({ id }) {
     <Captions track={cap} raised={!!visible} look={cfg} />
     {wait && !err && <div class="spin"><i /></div>}
     {err && <div class="notice over" role="alert"><p>{err}</p><button class="btn main" onClick={leave}>Back</button></div>}
-    <div class="ptop"><button class="ico" onClick={leave} aria-label="Back"><Icon n="left" s={28} /></button><p><b>{item?.SeriesName || item?.Name}</b>{item?.Type === 'Episode' && <span>{epCode(item)} {item.Name}</span>}</p><button class="ico tv" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, id, () => { video.current.pause(); stop(); return { at: S.current.pos || 0, audio: S.current.audio, sub: S.current.sub }; }, leave)} aria-label="Play on TV"><Icon n="cast" /></button></div>
+    <div class="ptop"><button class="ico" onClick={leave} aria-label="Back"><Icon n="left" s={28} /></button><p><b>{item?.SeriesName || item?.Name}</b>{item?.Type === 'Episode' && <span>{epCode(item)} {item.Name}</span>}</p>{!isOffline() && <button class="ico tv" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, id, () => { video.current.pause(); stop(); return { at: S.current.pos || 0, audio: S.current.audio, sub: S.current.sub }; }, leave)} aria-label="Play on TV"><Icon n="cast" /></button>}</div>
     {skip && !due && <button class="btn main float" onClick={() => seekTo(seg.EndTicks / ticks)}>{skip}</button>}
     {due && !err && <NextCard next={next} left={remain} total={total} auto={cfg.autoplay && !ended} onGo={toNext} onStay={() => ended ? leave() : setNoNext(true)} />}
     <div class="pbot">
@@ -139,6 +143,6 @@ export function Player({ id }) {
         <button class="ico" aria-expanded={menu === 'tracks'} onClick={() => setMenu(menu === 'tracks' ? null : 'tracks')} aria-label="Subtitles and audio"><Icon n="subs" /></button><button class="ico" aria-expanded={menu === 'q'} onClick={() => setMenu(menu === 'q' ? null : 'q')} aria-label="Quality"><Icon n="gear" /></button>
         {document.pictureInPictureEnabled && <button class="ico nomob" onClick={() => document.pictureInPictureElement ? document.exitPictureInPicture() : video.current.requestPictureInPicture().catch(() => {})} aria-label="Picture in picture"><Icon n="pip" /></button>}<button class="ico" onClick={full} aria-label="Full screen"><Icon n="full" /></button></div>
       {menu === 'tracks' && <div class="menu"><div><h2>Subtitles</h2>{[{ Index: -1 }, ...streams('Subtitle')].map(s => <button key={s.Index} aria-pressed={sel.sub === s.Index} onClick={() => choose('sub', s.Index)}>{s.Index < 0 ? 'Off' : streamName(s)}</button>)}</div><div><h2>Subtitle size</h2>{[[80, 'Small'], [100, 'Normal'], [125, 'Large'], [150, 'Extra large']].map(([v, n]) => <button key={v} aria-pressed={cfg.subSize === v} onClick={() => change('subSize', v)}>{n}</button>)}</div><div><h2>Audio</h2>{streams('Audio').map(s => <button key={s.Index} aria-pressed={sel.audio === s.Index} onClick={() => choose('audio', s.Index)}>{streamName(s)}</button>)}</div></div>}
-      {menu === 'q' && <div class="menu"><div><h2>Quality</h2>{QUALITY.map(([v, n]) => <button key={v} aria-pressed={sel.q === v} onClick={() => choose('q', v)}>{n}</button>)}</div><div><h2>Autoplay next</h2>{[[true, 'On'], [false, 'Off']].map(([v, n]) => <button key={n} aria-pressed={cfg.autoplay === v} onClick={() => change('autoplay', v)}>{n}</button>)}</div></div>}
+      {menu === 'q' && <div class="menu"><div hidden={src?.Local}><h2>Quality</h2>{QUALITY.map(([v, n]) => <button key={v} aria-pressed={sel.q === v} onClick={() => choose('q', v)}>{n}</button>)}</div><div><h2>Autoplay next</h2>{[[true, 'On'], [false, 'Off']].map(([v, n]) => <button key={n} aria-pressed={cfg.autoplay === v} onClick={() => change('autoplay', v)}>{n}</button>)}</div></div>}
     </div></div>;
 }

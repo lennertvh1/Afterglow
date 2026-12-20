@@ -3,6 +3,7 @@ import { api, avatar, backdrop, face, login, logo, logout, own as alone, peek, p
 import { askDownload, canDownload } from './downloads-page.jsx';
 import { Filling } from './account.jsx';
 import { castMenu } from './cast.jsx';
+import { isOffline } from './desk.js';
 import { isTv } from './tv.js';
 import { A, Icon, Mark, Problem, addDays, airDay, back, cap, code, dayLong, dayShort, epCode, go, hm, iso, left, menuAt, menuOn, monthShort, monthYear, progress, relDay, runtime, toast, until, useData, useRoom } from './lib.jsx';
 
@@ -34,13 +35,13 @@ const upTo = e => x => e.ParentIndexNumber === 0 ? x.ParentIndexNumber === 0 && 
 const listItem = i => ({ icon: 'heart', label: i.UserData?.IsFavorite ? 'Remove from my list' : 'Add to my list', run: async () => { const on = !i.UserData?.IsFavorite; try { await api.favorite(i.Id, on); changed(); toast(on ? `${i.Name} added to your list` : `${i.Name} removed from your list`); } catch (e) { toast(e.message); } } });
 const menuFor = (i, inShow) => () => {
   const on = !i.UserData?.Played, begun = i.UserData?.PlaybackPositionTicks > 0, ep = i.Type === 'Episode', name = ep ? `${inShow ? '' : `${i.SeriesName} `}${epCode(i)}` : i.Name;
-  if (i.Type === 'Series') return { title: i.Name, items: [{ icon: 'info', label: 'Open show', run: () => go(href(i)) }, listItem(i), canDownload() && { icon: 'down', label: 'Download', run: () => askDownload(i) }, '-', on && { icon: 'check', label: 'Mark whole show as watched', run: () => markMany(i.Id, true, () => true, i.Name) }, { icon: 'undo', label: 'Mark whole show as unwatched', run: () => markMany(i.Id, false, () => true, i.Name) }] };
+  if (i.Type === 'Series') return { title: i.Name, items: [{ icon: 'info', label: 'Open show', run: () => go(href(i)) }, !isOffline() && listItem(i), canDownload() && { icon: 'down', label: 'Download', run: () => askDownload(i) }, '-', on && { icon: 'check', label: 'Mark whole show as watched', run: () => markMany(i.Id, true, () => true, i.Name) }, { icon: 'undo', label: 'Mark whole show as unwatched', run: () => markMany(i.Id, false, () => true, i.Name) }] };
   const season = i.ParentIndexNumber === 0 ? 'specials' : `season ${i.ParentIndexNumber}`;
   return { title: ep ? `${epCode(i)} ${i.Name}` : i.Name, items: [
     { icon: 'play', label: begun ? 'Resume' : 'Play', run: () => go(watch(i)) }, begun && { icon: 'undo', label: 'Play from the beginning', run: () => go(`${watch(i)}?restart=1`) },
-    !isTv && { icon: 'cast', label: 'Play on TV', run: () => castMenu(document.querySelector('.find'), i.Id) },
+    !isTv && !isOffline() && { icon: 'cast', label: 'Play on TV', run: () => castMenu(document.querySelector('.find'), i.Id) },
     canDownload() && { icon: 'down', label: 'Download', run: () => askDownload(i) },
-    !inShow && { icon: 'info', label: ep ? 'Go to show' : 'Details', run: () => go(href(i)) }, !ep && listItem(i), '-',
+    !inShow && { icon: 'info', label: ep ? 'Go to show' : 'Details', run: () => go(href(i)) }, !ep && !isOffline() && listItem(i), '-',
     { icon: on ? 'check' : 'undo', label: on ? 'Mark as watched' : 'Mark as unwatched', run: () => setPlayed([i.Id], on, `${name} marked as ${on ? 'watched' : 'unwatched'}`) },
     on && begun && { icon: 'x', label: 'Remove from Continue watching', run: async () => { try { await api.played(i.Id, false); changed(); toast(`${name} removed`); } catch (e) { toast(e.message); } } },
     ep && i.IndexNumber != null && { icon: 'list', label: 'Mark everything up to here as watched', run: () => markMany(i.SeriesId, true, upTo(i), i.SeriesName) },
@@ -91,6 +92,7 @@ export function Home() {
   const seenT = new Set(), picks = [...d.resume, ...d.next, ...d.films, ...d.series].filter(i => { const s = i.SeriesId || i.Id; return !seenT.has(s) && seenT.add(s); }).slice(0, 6);
   const top = picks.find(i => i.Id === pick) || picks[0];
   if (!top && alone.state?.scan?.running) return <Filling />;
+  if (!top && isOffline()) return <div class="page"><div class="notice panel"><h1>Nothing on this computer yet</h1><p>When you are connected again, open a movie or show and choose Download. It will then play here without a connection.</p></div></div>;
   if (!top) return <div class="page"><div class="notice panel"><h1>Nothing to watch yet</h1><p>Add movies or shows to your media folders and they will appear here. Meanwhile, you can follow shows in the calendar.</p><A class="btn main" href="/calendar">Open the calendar</A></div></div>;
   const started = top.UserData?.PlaybackPositionTicks > 0, playable = top.Type !== 'Series' && top.Type !== 'Season';
   return <div class="home">
@@ -100,11 +102,11 @@ export function Home() {
       <p class="blurb">{top.Overview}</p>
       <div class="acts">{playable && <A class="btn main big" href={watch(top)}><Icon n="play" />{started ? 'Resume' : 'Play'}</A>}<A class="btn big" href={href(top)}>Details</A></div>
     </Stage>
-    <Week />
+    {!isOffline() && <Week />}
     {d.resume.length > 0 && <Rail title="Continue watching">{d.resume.map(i => <Still i={i} key={i.Id} />)}</Rail>}
     {d.next.length > 0 && <Rail title="Next up">{d.next.map(i => <Still i={i} key={i.Id} />)}</Rail>}
-    {d.series.length > 0 && <Rail title="New shows" link="/shows">{d.series.map(i => <Poster i={i} key={i.Id} />)}</Rail>}
-    {d.films.length > 0 && <Rail title="New movies" link="/movies">{d.films.map(i => <Poster i={i} key={i.Id} />)}</Rail>}
+    {d.series.length > 0 && <Rail title={isOffline() ? 'Shows on this computer' : 'New shows'} link="/shows">{d.series.map(i => <Poster i={i} key={i.Id} />)}</Rail>}
+    {d.films.length > 0 && <Rail title={isOffline() ? 'Movies on this computer' : 'New movies'} link="/movies">{d.films.map(i => <Poster i={i} key={i.Id} />)}</Rail>}
   </div>;
 }
 
@@ -255,8 +257,8 @@ export function Detail({ id }) {
       <p class="line">{years && <span>{years}</span>}{!series && i.RunTimeTicks && <span>{runtime(i.RunTimeTicks)}</span>}{i.CommunityRating && <span><Icon n="star" s={15} />{i.CommunityRating.toFixed(1)}</span>}{i.OfficialRating && <span>{i.OfficialRating}</span>}{vid?.Width >= 3800 && <span>4K</span>}{vid?.VideoRange === 'HDR' && <span>HDR</span>}</p>
       <div class="acts">
         {target && <A class="btn main big" href={watch(target)}><Icon n="play" />{started ? 'Resume' : 'Play'}{series && <small>{epCode(target)}</small>}</A>}
-        {target && !isTv && <button class="btn big alt" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, target.Id)}><Icon n="cast" /><span>Play on TV</span></button>}
-        <button class="btn big alt" aria-pressed={!!i.UserData?.IsFavorite} onClick={() => mark('favorite', 'IsFavorite')}><Icon n="heart" /><span>{i.UserData?.IsFavorite ? 'In your list' : 'Add to list'}</span></button>
+        {target && !isTv && !isOffline() && <button class="btn big alt" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, target.Id)}><Icon n="cast" /><span>Play on TV</span></button>}
+        {!isOffline() && <button class="btn big alt" aria-pressed={!!i.UserData?.IsFavorite} onClick={() => mark('favorite', 'IsFavorite')}><Icon n="heart" /><span>{i.UserData?.IsFavorite ? 'In your list' : 'Add to list'}</span></button>}
         <button class="btn big alt" aria-pressed={!!i.UserData?.Played} onClick={() => mark('played', 'Played')}><Icon n="check" /><span>{i.UserData?.Played ? 'Watched' : 'Mark as watched'}</span></button>
         {canDownload() && <button class="btn big alt" onClick={() => askDownload(i)}><Icon n="down" /><span>Download</span></button>}
         {alone.state?.account?.role === 'owner' && <button class="btn big alt" onClick={() => setArt(true)}><Icon n="film" /><span>Artwork</span></button>}</div>{art && <Artwork i={i} close={() => setArt(false)} />}

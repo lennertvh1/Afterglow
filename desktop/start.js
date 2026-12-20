@@ -1,0 +1,5 @@
+const app = window.AfterglowDesktop, $ = i => document.getElementById(i), note = (t, bad) => { $('note').textContent = t; $('note').className = bad ? 'bad' : ''; };
+const go = async a => { note('Connecting'); try { await app.connect(a); } catch (e) { note(e.message, true); } };
+async function look() { $('again').disabled = true; note('Looking for your server'); const l = await app.scan().catch(() => []); $('list').replaceChildren(...l.map(u => { const li = document.createElement('li'), b = document.createElement('button'); b.textContent = u.replace('http://', ''); b.onclick = () => go(u); li.append(b); return li; })); note(l.length ? (l.length === 1 ? 'Found one server' : `Found ${l.length} servers`) : 'No server found. Check that you are on the same network, or type its address.', !l.length); $('again').disabled = false; }
+$('again').onclick = look; document.querySelector('form').onsubmit = e => { e.preventDefault(); if ($('a').value.trim()) go($('a').value); };
+app.state().then(s => { if (s.server) $('a').value = s.server.replace('http://', ''); $('v').textContent = `Version ${s.version}`; }); look();

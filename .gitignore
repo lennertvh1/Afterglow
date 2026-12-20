@@ -4,5 +4,8 @@ data/
 webauthn.bundle.mjs
 tv-app/**/build/
 tv-app/.gradle/
+desktop/ui/
+desktop/out/
 tmdb.key
 .env
+e2e-out/
