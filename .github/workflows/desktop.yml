@@ -41,6 +41,15 @@ jobs:
           cd desktop && npm ci --no-audit --no-fund && npm version --no-git-tag-version "0.1.${{ github.run_number }}" && npm run pack
       - name: Start it
         run: node desktop/e2e/run.mjs "${{ matrix.exe }}"
+      - name: Install it and start that
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -Command "Start-Process -Wait -FilePath 'desktop/out/Afterglow-Setup.exe' -ArgumentList '/S'"
+            exe=$(find "$(cygpath "$LOCALAPPDATA")/Programs" -name Afterglow.exe | head -1)
+          else
+            hdiutil attach -nobrowse -mountpoint /tmp/dmg desktop/out/Afterglow-Mac-arm64.dmg && cp -R /tmp/dmg/Afterglow.app /Applications/ && exe=/Applications/Afterglow.app/Contents/MacOS/Afterglow
+          fi
+          echo "Installed as $exe"; node desktop/e2e/run.mjs "$exe"
       - name: Check the Mac signature
         if: runner.os == 'macOS'
         run: for a in desktop/out/mac*/Afterglow.app; do codesign --verify --deep --strict --verbose=2 "$a"; done
