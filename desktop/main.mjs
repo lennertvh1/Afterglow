@@ -23,7 +23,9 @@ const me = () => config.profile?.id || null;
 
 // ---------- The server ----------
 const ses = () => session.defaultSession;
-async function hello(origin, ms = 4000) { try { const r = await ses().fetch(`${origin}/api/health`, { credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(ms) }), j = r.ok && await r.json(); return j?.app === 'afterglow' ? j : null; } catch { return null; } }
+let refused = 0; // how often the system itself said no, without anything going out
+async function hello(origin, ms = 4000) { try { const r = await ses().fetch(`${origin}/api/health`, { credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(ms) }), j = r.ok && await r.json(); return j?.app === 'afterglow' ? j : null; } catch (e) { if (/ERR_ADDRESS_UNREACHABLE|ERR_NETWORK_ACCESS_DENIED/.test(e?.message)) refused++; return null; } }
+const BLOCKED = 'macOS is keeping Afterglow away from your network. Open System Settings > Privacy & Security > Local Network, turn Afterglow off and on again, and then restart Afterglow.';
 const ask = (p, o = {}) => ses().fetch(config.server + p, { redirect: 'error', cache: 'no-store', credentials: 'include', ...o, headers: { ...(o.body ? { 'content-type': 'application/json' } : {}), ...o.headers } });
 // Tells what was watched here and hears where everything stands. Runs now and then, and right after the connection returns.
 let syncing = null; const sync = () => syncing ??= (async () => {
@@ -40,11 +42,14 @@ let syncing = null; const sync = () => syncing ??= (async () => {
 // Looks around on the home network.
 async function scan() {
   const out = new Set(), todo = []; for (const list of Object.values(os.networkInterfaces())) for (const i of list || []) if (i.family === 'IPv4' && !i.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address)) { const b = i.address.split('.').slice(0, 3).join('.'); for (let n = 1; n < 255; n++) for (const port of [8420, 8421]) todo.push(`http://${b}.${n}:${port}`); }
-  await Promise.all([...Array(80)].map(async () => { for (let u; (u = todo.pop());) if ((await hello(u, 1500))?.tv) out.add(u); })); return [...out];
+  const total = todo.length, from = Date.now(); refused = 0;
+  await Promise.all([...Array(80)].map(async () => { for (let u; (u = todo.pop());) if ((await hello(u, 1500))?.tv) out.add(u); }));
+  // Addresses without a computer answer slowly with silence; a block answers everything at once.
+  if (mac && !out.size && total && refused > total * .9 && Date.now() - from < 6000) throw new Error(BLOCKED); return [...out];
 }
 async function connect(text) {
   let u; try { u = new URL(/^https?:\/\//i.test(text) ? text.trim() : `http://${String(text).trim()}`); } catch { throw new Error('That is not an address.'); } if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw new Error('That is not an address.');
-  const h = await hello(u.origin, 6000); if (!h) throw new Error('There is no Afterglow at that address. Is it on, and are you on the same network?'); if (!h.tv) throw new Error('That Afterglow still runs on Jellyfin. This app needs the version that works by itself.');
+  refused = 0; const h = await hello(u.origin, 6000); if (!h && mac && refused) throw new Error(BLOCKED); if (!h) throw new Error('There is no Afterglow at that address. Is it on, and are you on the same network?'); if (!h.tv) throw new Error('That Afterglow still runs on Jellyfin. This app needs the version that works by itself.');
   if (config.server !== u.origin) { config.server = u.origin; config.profile = null; await saveConfig(); } reach = true; await online(); return true;
 }
 

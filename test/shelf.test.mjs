@@ -55,3 +55,7 @@ test('a broken download goes on where it stopped', async () => {
     await s.drop(A, id(1)); await u.add(A, [id(1)], '720').catch(() => {}); await still(); there = false; await s.drop(A, id(1)); await u.add(A, [id(1)], '720'); await still(); assert.equal(u.view(A)[0].state, 'failed'); await u.stop(A, id(1)); assert.equal(u.view(A).length, 0);
   } finally { await s.writing; await rm(dir, { recursive: true }); }
 });
+test('the Mac app gets a UUID of its own, and nothing else changes', async () => {
+  const { renew } = await import('../desktop/build/unique.mjs'), b = Buffer.alloc(200); b.writeUInt32LE(0xfeedfacf, 0); b.writeUInt32LE(0x0100000c, 4); b.writeUInt32LE(2, 16); b.writeUInt32LE(0x19, 32); b.writeUInt32LE(40, 36); b.writeUInt32LE(0x1b, 72); b.writeUInt32LE(24, 76); b.fill(7, 80, 96); const was = Buffer.from(b);
+  assert.equal(renew(b, 'a').length, 1); assert.ok(!b.subarray(80, 96).equals(was.subarray(80, 96))); b.fill(7, 80, 96); assert.ok(b.equals(was)); assert.deepEqual(renew(Buffer.from('#!/bin/sh no program at all here, really'), 'a'), []);
+});

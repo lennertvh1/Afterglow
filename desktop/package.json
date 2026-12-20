@@ -27,6 +27,7 @@
       "start.js",
       "ui/**"
     ],
+    "afterPack": "./build/unique.mjs",
     "electronLanguages": [
       "en",
       "en-US"
