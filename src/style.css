@@ -158,3 +158,7 @@ html.playing,html.playing body{background:transparent!important}html.playing .am
 
 /* the menu bar stays the same while the colours of the page change; its own layer keeps the letters steady */
 .bar-top nav{will-change:transform}.bar-top nav a[aria-current]{background:oklch(.985 0 0);color:oklch(.2 0 0)}
+/* downloads */
+.dl{max-width:31rem}.dl header{display:flex;align-items:center;justify-content:space-between}.opts{display:grid;gap:.5rem}.opts label{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.9rem;align-items:center;padding:.8rem 1.1rem;border-radius:20px;background:oklch(.12 .02 var(--h)/.5);cursor:pointer}.opts label[data-on=true]{background:var(--glass2);box-shadow:inset 0 0 0 2px var(--light)}.opts input{width:20px;height:20px;accent-color:var(--light)}.opts small{display:block;color:var(--dim);font-size:.88rem;line-height:1.35}.opts em{font-style:normal;font-weight:550;white-space:nowrap}
+.downloads .log li{grid-template-columns:66px minmax(0,1fr) auto}.downloads .log h2{display:flex;align-items:center;gap:1rem}.downloads .log>.sub{margin:.7rem 1rem}.downloads .meter{display:block}.downloads .meter i{left:0}
+@media(max-width:560px){.downloads .log li{grid-template-columns:54px minmax(0,1fr)}.downloads .log li .acts{grid-column:2}}

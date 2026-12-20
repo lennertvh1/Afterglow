@@ -12,6 +12,7 @@ import { Streams, Subtitles, plan } from './stream.mjs';
 import { EVERY, GRID, Prep } from './prep.mjs';
 import { Watcher } from './watch.mjs';
 import { Tmdb } from './tmdb.mjs';
+import { Downloads } from './downloads.mjs';
 import { Folders } from './folders.mjs';
 
 const T = 1e7, HEX = /^[0-9a-f]{32}$/, MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' };
@@ -28,11 +29,11 @@ export class Own {
     this.db = openDb(path.join(data, 'afterglow.db')); this.art = path.join(data, 'artwork'); this.deviceName = deviceName; this.activity = activity; this.onProfileGone = onProfileGone || (() => {}); this.fetchFn = fetchFn; this.trustProxy = trustProxy;
     this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log }); this.lastFile = 0;
     this.prep = new Prep({ db: this.db, dir: path.join(data, 'thumbnails'), gpu: () => this.streams.gpu, busy: () => this.streams.busy || Date.now() - this.lastFile < 60000, log }); this.watcher = new Watcher(() => this.look());
-    this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.tmdb = new Tmdb(this.db, tmdb || {}); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb: this.tmdb, log, probeFile });
+    this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.tmdb = new Tmdb(this.db, tmdb || {}); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb: this.tmdb, log, probeFile }); this.downloads = new Downloads({ db: this.db, dir: path.join(data, 'downloads'), lib: this.lib, gpu: () => this.streams.gpu, log, side: async i => { const out = []; for (const s of (i.side || []).slice(0, 12)) { const f = await this.subs.file(i, s.Index).catch(() => null); if (f) out.push({ path: f, Language: s.Language }); } return out; } });
   }
-  start() { this.look(); this.timer = setInterval(() => this.look(), 15 * 60e3); this.timer.unref(); }
+  start() { this.streams.ready.then(() => this.downloads.start()).catch(e => this.lib.log(`Downloads: ${e.message}`)); this.look(); this.timer = setInterval(() => this.look(), 15 * 60e3); this.timer.unref(); }
   look() { return this.lib.scan(true).then(() => { if (this.closing) return; this.watcher.set(this.lib.dirs || []); if (this.lib.early) { clearTimeout(this.soon); this.soon = setTimeout(() => this.look(), 25000); this.soon.unref(); } this.warm(); }); }
-  async stop() { clearInterval(this.timer); this.closing = true; clearTimeout(this.soon); this.watcher.set([]); this.prep.stop(); await this.streams.end(); }
+  async stop() { clearInterval(this.timer); this.closing = true; clearTimeout(this.soon); this.watcher.set([]); this.prep.stop(); this.downloads.stop(); await this.streams.end(); }
   // In quiet moments everything is made ready: subtitles, pictures for the timeline, and where intros and credits are.
   async warm() {
     if (this.warming) { this.again = true; return; } this.warming = true; const P = this.prep;
@@ -103,6 +104,16 @@ export class Own {
     if (p === '/tmdb' && m === 'GET') { A.owner(s); return json(res, 200, this.tmdb.state); }
     if (p === '/tmdb' && m === 'PUT') { A.owner(s); A.fresh(s); const k = `tmdb:${s.account.id}`; A.guard(k); try { await this.tmdb.save((await body(req)).key ?? null); } catch (e) { A.miss(k); throw e; } A.clearMisses(k); this.offers?.clear(); this.look(); return json(res, 200, this.tmdb.state); }
     if (p === '/import' && m === 'POST') { A.owner(s); if (!s.profile) throw new Refused(409, 'Choose a profile first.'); return json(res, 200, await this.importFrom(await body(req), s.profile.id)); }
+    throw new Refused(404, 'Not found.');
+  }
+
+  async downloadsApi(req, res, url) {
+    const u = this.who(req), p = url.pathname.slice('/api/downloads'.length), D = this.downloads, m = req.method; let k;
+    if (p === '' && m === 'GET') { const all = u.admin && url.searchParams.get('all') === '1'; return json(res, 200, { ...D.list(u.id, { all, before: url.searchParams.get('before') }), admin: u.admin }); }
+    if (p === '/options' && m === 'POST') return json(res, 200, D.options((await body(req)).ids));
+    if (p === '' && m === 'POST') { const b = await body(req), ids = await D.ask(u.id, b.ids, String(b.quality), this.ctx(req).device); return json(res, 200, { ids }); }
+    if (p === '' && m === 'DELETE') { await D.clear(u.id); return json(res, 200, { ok: true }); }
+    if ((k = p.match(/^\/([0-9a-f]{32})$/)) && m === 'DELETE') { await D.cancel(u.id, k[1]); return json(res, 200, { ok: true }); }
     throw new Refused(404, 'Not found.');
   }
 
@@ -212,6 +223,7 @@ export class Own {
     if (req.method === 'GET' && (m = p.match(/^\/Videos\/([0-9a-f]{32})\/Trickplay\/\d+\/(\d{1,4})\.jpg$/))) { const i = this.lib.items.get(m[1]), d = i?.media && await readFile(path.join(this.prep.folder(i), `${m[2]}.jpg`)).catch(() => null); if (!d) throw new Refused(404, 'Not found.'); res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': d.length, 'cache-control': 'private, max-age=604800', 'x-content-type-options': 'nosniff' }); return res.end(d); }
     if (req.method === 'GET' && (m = p.match(/^\/Choices\/([0-9a-f]{32})\/(\w+)\/(\d{1,3})$/)) && s?.account.role === 'owner') { const c = (await this.choices(m[1]))[m[2]]?.[Number(m[3])]; if (!c) throw new Refused(404, 'Not found.'); return this.picture(res, c.url, 360); }
     if (t) throw new Refused(403, 'Not allowed.');
+    if ((req.method === 'GET' || req.method === 'HEAD') && (m = p.match(/^\/Downloads\/([0-9a-f]{32})$/))) { const d = await this.downloads.open(profile, m[1]), plain = d.name.normalize('NFKD').replace(/[^\x20-\x7e]|["\\%]/g, ''); return this.send(req, res, d.file, { 'content-disposition': `attachment; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(d.name).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`)}` }, () => this.downloads.saved(m[1], ctx.device)); }
     const b = req.method === 'POST' && /PlaybackInfo$|^\/Sessions\//.test(p) ? await body(req) : null, r = await this.call(profile, req.method, p, url.searchParams, b);
     const who = { id: s.profile.id, name: s.profile.name }, act = this.activity();
     if (act && b && (m = p.match(/^\/Sessions\/Playing(\/Progress|\/Stopped)?$/))) await act.playback(who, m[1] || '', b, ctx.device);
@@ -241,10 +253,13 @@ export class Own {
     for (const k of Object.keys(out)) { for (const u of [i[k], i.own?.[k]]) if (u && !out[k].some(x => x.url === u)) out[k].unshift({ url: u }); out[k] = out[k].slice(0, 60); } if (this.offers.size > 50) this.offers.clear(); this.offers.set(id, { at: Date.now(), out }); return out;
   }
   async file(req, res, id, cors) {
-    this.lastFile = Date.now();
-    const i = this.lib.items.get(id); if (!i?.path) throw new Refused(404, 'Not found.'); const st = await stat(i.path).catch(() => { throw new Refused(404, 'The file is not available. Is the drive connected?'); }), type = MIME[path.extname(i.path).slice(1).toLowerCase()] || 'application/octet-stream', h = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', ...cors };
+    this.lastFile = Date.now(); const i = this.lib.items.get(id); if (!i?.path) throw new Refused(404, 'Not found.'); return this.send(req, res, i.path, cors);
+  }
+  // Sends a file, or the part of it that is asked for. done: called when the last byte has gone out.
+  async send(req, res, file, extra, done) {
+    const st = await stat(file).catch(() => { throw new Refused(404, 'The file is not available. Is the drive connected?'); }), h = { 'content-type': MIME[path.extname(file).slice(1).toLowerCase()] || 'application/octet-stream', 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', ...extra };
     const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ''); let from = 0, to = st.size - 1, code = 200;
     if (r && (r[1] || r[2])) { if (r[1]) { from = +r[1]; if (r[2]) to = Math.min(to, +r[2]); } else from = Math.max(0, st.size - +r[2]); if (from > to) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); } code = 206; h['content-range'] = `bytes ${from}-${to}/${st.size}`; }
-    res.writeHead(code, { ...h, 'content-length': to - from + 1 }); if (req.method === 'HEAD') return res.end(); const f = createReadStream(i.path, { start: from, end: to }); f.on('error', () => res.destroy()).pipe(res); res.on('close', () => f.destroy());
+    res.writeHead(code, { ...h, 'content-length': to - from + 1 }); if (req.method === 'HEAD') return res.end(); const f = createReadStream(file, { start: from, end: to }); f.on('error', () => res.destroy()).pipe(res); res.on('close', () => { f.destroy(); if (res.writableFinished && to === st.size - 1) done?.(); });
   }
 }

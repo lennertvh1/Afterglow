@@ -174,6 +174,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 async function api(req, res, url) {
   const p = url.pathname.slice(4), m = req.method;
   if (p === '/health') return json(res, 200, { ok: true, app: 'afterglow', tv: OWN ? 1 : 0 });
+  if (OWN && (p === '/downloads' || p.startsWith('/downloads/'))) return own.downloadsApi(req, res, url);
   if (OWN && (p === '/auth' || p.startsWith('/auth/'))) return own.authApi(req, res, url);
   if (p === '/auth') return json(res, 200, { mode: 'jellyfin' });
   const u = await whoami(req);

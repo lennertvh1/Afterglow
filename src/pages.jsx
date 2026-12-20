@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, avatar, backdrop, face, login, logo, logout, own as alone, peek, poster, put, session, still } from './api.js';
+import { askDownload, canDownload } from './downloads-page.jsx';
 import { Filling } from './account.jsx';
 import { castMenu } from './cast.jsx';
 import { isTv } from './tv.js';
@@ -33,11 +34,12 @@ const upTo = e => x => e.ParentIndexNumber === 0 ? x.ParentIndexNumber === 0 && 
 const listItem = i => ({ icon: 'heart', label: i.UserData?.IsFavorite ? 'Remove from my list' : 'Add to my list', run: async () => { const on = !i.UserData?.IsFavorite; try { await api.favorite(i.Id, on); changed(); toast(on ? `${i.Name} added to your list` : `${i.Name} removed from your list`); } catch (e) { toast(e.message); } } });
 const menuFor = (i, inShow) => () => {
   const on = !i.UserData?.Played, begun = i.UserData?.PlaybackPositionTicks > 0, ep = i.Type === 'Episode', name = ep ? `${inShow ? '' : `${i.SeriesName} `}${epCode(i)}` : i.Name;
-  if (i.Type === 'Series') return { title: i.Name, items: [{ icon: 'info', label: 'Open show', run: () => go(href(i)) }, listItem(i), '-', on && { icon: 'check', label: 'Mark whole show as watched', run: () => markMany(i.Id, true, () => true, i.Name) }, { icon: 'undo', label: 'Mark whole show as unwatched', run: () => markMany(i.Id, false, () => true, i.Name) }] };
+  if (i.Type === 'Series') return { title: i.Name, items: [{ icon: 'info', label: 'Open show', run: () => go(href(i)) }, listItem(i), canDownload() && { icon: 'down', label: 'Download', run: () => askDownload(i) }, '-', on && { icon: 'check', label: 'Mark whole show as watched', run: () => markMany(i.Id, true, () => true, i.Name) }, { icon: 'undo', label: 'Mark whole show as unwatched', run: () => markMany(i.Id, false, () => true, i.Name) }] };
   const season = i.ParentIndexNumber === 0 ? 'specials' : `season ${i.ParentIndexNumber}`;
   return { title: ep ? `${epCode(i)} ${i.Name}` : i.Name, items: [
     { icon: 'play', label: begun ? 'Resume' : 'Play', run: () => go(watch(i)) }, begun && { icon: 'undo', label: 'Play from the beginning', run: () => go(`${watch(i)}?restart=1`) },
     !isTv && { icon: 'cast', label: 'Play on TV', run: () => castMenu(document.querySelector('.find'), i.Id) },
+    canDownload() && { icon: 'down', label: 'Download', run: () => askDownload(i) },
     !inShow && { icon: 'info', label: ep ? 'Go to show' : 'Details', run: () => go(href(i)) }, !ep && listItem(i), '-',
     { icon: on ? 'check' : 'undo', label: on ? 'Mark as watched' : 'Mark as unwatched', run: () => setPlayed([i.Id], on, `${name} marked as ${on ? 'watched' : 'unwatched'}`) },
     on && begun && { icon: 'x', label: 'Remove from Continue watching', run: async () => { try { await api.played(i.Id, false); changed(); toast(`${name} removed`); } catch (e) { toast(e.message); } } },
@@ -256,6 +258,7 @@ export function Detail({ id }) {
         {target && !isTv && <button class="btn big alt" aria-haspopup="menu" onClick={e => castMenu(e.currentTarget, target.Id)}><Icon n="cast" /><span>Play on TV</span></button>}
         <button class="btn big alt" aria-pressed={!!i.UserData?.IsFavorite} onClick={() => mark('favorite', 'IsFavorite')}><Icon n="heart" /><span>{i.UserData?.IsFavorite ? 'In your list' : 'Add to list'}</span></button>
         <button class="btn big alt" aria-pressed={!!i.UserData?.Played} onClick={() => mark('played', 'Played')}><Icon n="check" /><span>{i.UserData?.Played ? 'Watched' : 'Mark as watched'}</span></button>
+        {canDownload() && <button class="btn big alt" onClick={() => askDownload(i)}><Icon n="down" /><span>Download</span></button>}
         {alone.state?.account?.role === 'owner' && <button class="btn big alt" onClick={() => setArt(true)}><Icon n="film" /><span>Artwork</span></button>}</div>{art && <Artwork i={i} close={() => setArt(false)} />}
     </Stage>
     <div class="about"><p class="story">{i.Overview || 'No description yet.'}</p>
