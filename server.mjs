@@ -8,6 +8,7 @@ import { JsonFile, TvMaze, buildCalendar } from './tv.mjs';
 import { Session, device, discover, sessionFor, stopAll } from './cast.mjs';
 import { Activity, browserName } from './activity.mjs';
 import { Own } from './own/own.mjs';
+import { restoreIfAsked } from './own/backup.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8420);
@@ -17,6 +18,8 @@ const OWN = !process.env.JELLYFIN_URL;
 if (OWN) process.umask(0o077); // only this user may read the accounts
 const DATA = process.env.DATA_DIR || path.join(root, 'data');
 const DIST = path.join(root, 'dist');
+// A restore chosen in Settings is put in place before anything is read.
+if (OWN) await restoreIfAsked(DATA);
 const basePath = JELLYFIN.pathname.replace(/\/$/, '');
 const client = JELLYFIN.protocol === 'https:' ? https : http;
 const agent = new client.Agent({ keepAlive: true, maxSockets: 128 });
@@ -29,7 +32,7 @@ const activity = new Activity(await new JsonFile(path.join(DATA, 'activity.json'
 const dirs = (v, d) => (v || d).split(':').map(x => x.trim()).filter(Boolean);
 const own = OWN && new Own({
   data: DATA, maze, folders: { roots: dirs(process.env.MEDIA_ROOT, '/media'), first: { shows: dirs(process.env.SHOWS_DIR, '/media/shows'), movies: dirs(process.env.MOVIES_DIR, '/media/movies') }, preset: !!(process.env.SHOWS_DIR || process.env.MOVIES_DIR) }, tmdb: { env: process.env.TMDB_API_KEY || null, file: path.join(root, 'tmdb.key'), base: process.env.TMDB_URL || undefined },
-  publicUrl: process.env.PUBLIC_URL || null, trustProxy: process.env.TRUST_PROXY === '1', deviceName: browserName, activity: () => activity,
+  publicUrl: process.env.PUBLIC_URL || null, trustProxy: process.env.TRUST_PROXY || null, backupDir: process.env.BACKUP_DIR || null, backupFiles: ['settings.json', 'follows.json', 'activity.json'], wants: id => settings.data[id]?.notify !== false, onRestart: () => process.kill(process.pid, 'SIGTERM'), deviceName: browserName, activity: () => activity,
   onProfileGone: id => { delete follows.data[id]; delete settings.data[id]; follows.save(); settings.save(); activity.clear(id); },
 });
 // Emergency exit for a forgotten password, from the command line of the server.
@@ -162,7 +165,7 @@ async function ownedEpisodes(u, seriesId) {
 
 // Every setting with the values it may have; anything else is refused.
 const LANGS = ['', 'eng', 'dut', 'fre', 'ger', 'spa'];
-const ALLOWED = { autoplay: [true, false], countdown: [5, 10, 15], nextCard: [15, 30, 45, 60], skipIntro: [true, false], audio: LANGS, subs: [...LANGS, 'off'], subSize: [80, 100, 125, 150], subLift: [4, 10, 16, 24], subBg: [true, false], subColor: ['white', 'yellow'] };
+const ALLOWED = { autoplay: [true, false], countdown: [5, 10, 15], nextCard: [15, 30, 45, 60], skipIntro: [true, false], audio: LANGS, subs: [...LANGS, 'off'], subSize: [80, 100, 125, 150], subLift: [4, 10, 16, 24], subBg: [true, false], subColor: ['white', 'yellow'], notify: [true, false] };
 async function readBody(req) {
   let s = ''; for await (const c of req) { s += c; if (s.length > 4096) throw new HttpError(413, 'Too much data.'); }
   let v; try { v = JSON.parse(s); } catch { v = null; }
@@ -265,10 +268,10 @@ async function serveStatic(req, res, url) {
     if (path.extname(rel)) throw new HttpError(404, 'Not found.');
     file = path.join(DIST, 'index.html'); st = await stat(file);
   }
-  const hashed = /\/assets\//.test(file);
+  const hashed = /\/assets\//.test(file), worker = /[\\/]sw\.js$/.test(file);
   res.writeHead(200, {
     'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'content-length': st.size,
-    'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache', ...(worker && { 'service-worker-allowed': '/' }),
     'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'content-security-policy': CSP,
   });
   if (req.method === 'HEAD') return res.end();
@@ -279,6 +282,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://afterglow');
     if (url.pathname.startsWith('/jf/')) return await (OWN ? own.http(req, res, url) : watched(req, res, url));
+    if (OWN && url.pathname.startsWith('/api/news')) return await own.newsApi(req, res, url);
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     await serveStatic(req, res, url);
   } catch (e) {

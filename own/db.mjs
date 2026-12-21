@@ -14,7 +14,7 @@ export function openDb(file) {
   CREATE TABLE IF NOT EXISTS progress(profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, item TEXT NOT NULL, played INTEGER NOT NULL DEFAULT 0, pos INTEGER NOT NULL DEFAULT 0, count INTEGER NOT NULL DEFAULT 0, fav INTEGER NOT NULL DEFAULT 0, last INTEGER, PRIMARY KEY(profile, item)) STRICT, WITHOUT ROWID;`);
   const cache = new Map(), q = sql => cache.get(sql) || (cache.set(sql, db.prepare(sql)), cache.get(sql));
   return {
-    all: (sql, ...a) => q(sql).all(...a), get: (sql, ...a) => q(sql).get(...a), run: (sql, ...a) => q(sql).run(...a),
+    exec: sql => db.exec(sql), all: (sql, ...a) => q(sql).all(...a), get: (sql, ...a) => q(sql).get(...a), run: (sql, ...a) => q(sql).run(...a),
     tx(f) { db.exec('BEGIN IMMEDIATE'); try { const r = f(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } },
     close() { db.close(); },
   };

@@ -5,7 +5,7 @@ import { Icon, back, epCode, go, ticks, useRoom } from './lib.jsx';
 import { castMenu } from './cast.jsx';
 import { isOffline } from './desk.js';
 import { Captions, NextCard, SeekBar } from './player-ui.jsx';
-import { change, pickStreams, remember, settings, useSettings } from './settings.js';
+import { change, pickStreams, quality, remember, setQuality, settings, useSettings } from './settings.js';
 
 const probe = document.createElement('video');
 const can = t => !!(window.MediaSource?.isTypeSupported?.(t) || window.ManagedMediaSource?.isTypeSupported?.(t) || probe.canPlayType(t));
@@ -35,7 +35,7 @@ export function Player({ id }) {
   const video = useRef(), root = useRef(), S = useRef({}), hide = useRef();
   const [item, setItem] = useState(null), [next, setNext] = useState(null), [segs, setSegs] = useState([]), [src, setSrc] = useState(null), [err, setErr] = useState(null);
   const [t, setT] = useState(0), [dur, setDur] = useState(0), [buf, setBuf] = useState(0), [paused, setPaused] = useState(true), [wait, setWait] = useState(true), [vol, setVol] = useState(() => prefs.get('volume', 1)), [muted, setMuted] = useState(false);
-  const [show, setShow] = useState(true), [menu, setMenu] = useState(null), [sel, setSel] = useState({ audio: null, sub: -1, q: prefs.get('quality', QUALITY[0][0]) }), [drag, setDrag] = useState(null), [noNext, setNoNext] = useState(false), [cap, setCap] = useState(null), [ended, setEnded] = useState(false);
+  const [show, setShow] = useState(true), [menu, setMenu] = useState(null), [sel, setSel] = useState({ audio: null, sub: -1, q: quality() }), [drag, setDrag] = useState(null), [noNext, setNoNext] = useState(false), [cap, setCap] = useState(null), [ended, setEnded] = useState(false);
   const cfg = useSettings();
   useRoom(item && backdrop(item, 160));
 
@@ -110,7 +110,7 @@ export function Player({ id }) {
       wake(); if (!k || (btn && e.key === ' ') || (menu && e.key.startsWith('Arrow'))) return; e.preventDefault(); k(); };
     addEventListener('keydown', f); return () => removeEventListener('keydown', f);
   });
-  const choose = (k, val) => { const o = { at: S.current.pos, audio: sel.audio, sub: sel.sub, q: sel.q, [k]: val, autoplay: !video.current.paused }; setMenu(null); if (k === 'q') prefs.set('quality', val); else remember(k === 'sub' ? 'subs' : 'audio', src.MediaStreams.find(x => x.Index === val));
+  const choose = (k, val) => { const o = { at: S.current.pos, audio: sel.audio, sub: sel.sub, q: sel.q, [k]: val, autoplay: !video.current.paused }; setMenu(null); if (k === 'q') setQuality(val); else remember(k === 'sub' ? 'subs' : 'audio', src.MediaStreams.find(x => x.Index === val));
     const st = i => src.MediaStreams.find(x => x.Type === 'Subtitle' && x.Index === i), burned = i => i >= 0 && st(i)?.DeliveryMethod !== 'External';
     if (k === 'audio' && src.Local) { if (sound(src, val)) { S.current.audio = val; setSel(s => ({ ...s, audio: val })); } return; }
     if (k === 'sub' && !burned(val) && !burned(sel.sub)) { S.current.sub = val; setSel(s => ({ ...s, sub: val })); caption(src, val); } else load(o); };

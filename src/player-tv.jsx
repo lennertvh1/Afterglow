@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, forget, prefs, session } from './api.js';
 import { Icon, back, clock, epCode, go, ticks, toast } from './lib.jsx';
 import { CaptionLines, Frame, NextCard } from './player-ui.jsx';
-import { change, pickStreams, remember, settings, useSettings } from './settings.js';
+import { change, pickStreams, quality, remember, setQuality, settings, useSettings } from './settings.js';
 import { focusOn, onBack, onTv, step, tv, tvProfile } from './tv.js';
 
 const QUALITY = [[200e6, 'Original'], [20e6, '20 Mbps'], [8e6, '8 Mbps'], [4e6, '4 Mbps'], [1.5e6, '1.5 Mbps']], name = s => s.DisplayTitle || s.Language || `Track ${s.Index}`;
@@ -12,7 +12,7 @@ export const parseVtt = text => text.replace(/\r/g, '').split(/\n\n+/).flatMap(b
 
 export function TvPlayer({ id }) {
   const S = useRef({ pos: 0, at: 0, playing: false }), root = useRef(), hide = useRef(), [, draw] = useState(0);
-  const [item, setItem] = useState(null), [next, setNext] = useState(null), [segs, setSegs] = useState([]), [src, setSrc] = useState(null), [err, setErr] = useState(null), [wait, setWait] = useState(true), [playing, setPlaying] = useState(false), [show, setShow] = useState(true), [menu, setMenu] = useState(null), [sel, setSel] = useState({ audio: null, sub: -1, q: prefs.get('quality', QUALITY[0][0]) }), [cues, setCues] = useState([]), [scrub, setScrub] = useState(null), [noNext, setNoNext] = useState(false), [ended, setEnded] = useState(false);
+  const [item, setItem] = useState(null), [next, setNext] = useState(null), [segs, setSegs] = useState([]), [src, setSrc] = useState(null), [err, setErr] = useState(null), [wait, setWait] = useState(true), [playing, setPlaying] = useState(false), [show, setShow] = useState(true), [menu, setMenu] = useState(null), [sel, setSel] = useState({ audio: null, sub: -1, q: quality() }), [cues, setCues] = useState([]), [scrub, setScrub] = useState(null), [noNext, setNoNext] = useState(false), [ended, setEnded] = useState(false);
   const cfg = useSettings(), dur = (src?.RunTimeTicks || item?.RunTimeTicks || 0) / ticks, s = S.current;
   const pos = () => Math.max(0, Math.min(dur || 1e9, s.pos + (s.playing ? (performance.now() - s.at) / 1000 : 0)));
   const body = () => ({ ItemId: id, MediaSourceId: s.source?.Id, PlaySessionId: s.session, PositionTicks: Math.round(pos() * ticks), IsPaused: !s.playing, AudioStreamIndex: s.audio, SubtitleStreamIndex: s.sub, PlayMethod: s.method, CanSeek: true });
@@ -47,7 +47,7 @@ export function TvPlayer({ id }) {
   // Arrows move the line first; the video jumps once you stop pressing.
   const nudge = d => { const b = s.scrub ?? pos(), x = Math.max(0, Math.min(b + d, dur - 1)); s.scrub = x; setScrub(x); wake(); clearTimeout(s.commit); s.commit = setTimeout(() => { seekTo(s.scrub); s.scrub = null; setScrub(null); }, 450); };
   const toNext = () => { if (!next) return; const done = s.cardAt != null; stop()?.then(() => done && api.played(id, true)).catch(() => {}); go(`/watch/${next.Id}`, true); };
-  const choose = (k, v) => { setMenu(null); wake(); if (k === 'q') prefs.set('quality', v); else remember(k === 'sub' ? 'subs' : 'audio', src.MediaStreams.find(x => x.Index === v)); const burned = i => i >= 0 && src.MediaStreams.find(x => x.Index === i)?.DeliveryMethod === 'Encode'; if (k === 'sub' && !burned(v) && !burned(sel.sub)) { s.sub = v; setSel({ ...sel, sub: v }); return caption(src, v); } s.noDirect = s.noCopy = false; load({ at: pos(), audio: sel.audio, sub: sel.sub, q: sel.q, [k]: v }); };
+  const choose = (k, v) => { setMenu(null); wake(); if (k === 'q') setQuality(v); else remember(k === 'sub' ? 'subs' : 'audio', src.MediaStreams.find(x => x.Index === v)); const burned = i => i >= 0 && src.MediaStreams.find(x => x.Index === i)?.DeliveryMethod === 'Encode'; if (k === 'sub' && !burned(v) && !burned(sel.sub)) { s.sub = v; setSel({ ...sel, sub: v }); return caption(src, v); } s.noDirect = s.noCopy = false; load({ at: pos(), audio: sel.audio, sub: sel.sub, q: sel.q, [k]: v }); };
 
   const now = pos(), seg = segs.find(x => now >= x.StartTicks / ticks && now < x.EndTicks / ticks - 1), skip = seg && { Intro: 'Skip intro', Recap: 'Skip recap', Commercial: 'Skip ad' }[seg.Type], outro = segs.find(x => x.Type === 'Outro');
   const due = !!next && !noNext && dur > 120 && (ended || (outro ? now >= outro.StartTicks / ticks && now < outro.EndTicks / ticks : dur - now < cfg.nextCard)); if (!due || now < s.cardAt) s.cardAt = due ? now : null; else s.cardAt ??= now;

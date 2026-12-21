@@ -166,6 +166,19 @@ export function ConfirmDialog() {
 
 const Row = ({ title, help, children }) => <div class="row"><div><h3>{title}</h3>{help && <p class="sub">{help}</p>}</div>{children}</div>;
 const when = t => t ? `${dayLong(new Date(t))}, ${hm(new Date(t))}` : 'never';
+// Daily copies of accounts, progress and settings. Going back restarts Afterglow.
+const MB = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`;
+function Backups() {
+  const [d, setD] = useState(null), [busy, setBusy] = useState(false), [all, setAll] = useState(false); const load = () => auth('/backups').then(setD).catch(e => toast(e.message)); useEffect(() => { load(); }, []);
+  const make = () => { setBusy(true); auth('/backups', 'POST', {}).then(r => { setD(x => ({ ...x, ...r, error: null })); toast('Backup made'); }).catch(e => toast(e.message)).finally(() => setBusy(false)); };
+  const back = async () => { for (let n = 0; n < 90; n++) { await new Promise(r => setTimeout(r, 2000)); if (await fetch('/api/health', { cache: 'no-store' }).then(r => r.ok, () => false)) return location.reload(); } toast('Afterglow is not back yet. Check the app on your server.'); };
+  const restore = (e, b) => menuAt(e.currentTarget, () => ({ title: `Everything goes back to ${when(b.at)}. What changed since then is lost, but kept as a backup of its own.`, items: [{ icon: 'undo', label: 'Go back to this backup', run: () => sure(() => auth(`/backups/${b.name}/restore`, 'POST', {})).then(() => { toast('Restoring. Afterglow restarts, this takes a moment.'); back(); }).catch(x => toast(x.message)) }] }));
+  const list = d?.list || [], shown = all ? list : list.slice(0, 4);
+  return <section class="panel"><h2>Backups</h2>
+    <Row title="Every day" help={d?.error || `A copy of accounts, profiles, what everyone watched and settings. The last 14 are kept${d ? ` in ${d.dir}` : ''}. Your videos are not part of it.`}><button class="btn small" disabled={busy} onClick={make}>{busy ? 'Making a backup' : 'Back up now'}</button></Row>
+    {shown.map(b => <Row key={b.name} title={when(b.at)} help={MB(b.size)}><button class="btn small" aria-haspopup="menu" onClick={e => restore(e, b)}>Restore</button></Row>)}
+    {list.length > 4 && <button class="btn small" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>}{d && !list.length && <p class="sub">The first backup is made a few minutes after Afterglow starts.</p>}</section>;
+}
 export function AccountSettings() {
   const s = own.state, owner = s.account.role === 'owner', [d, setD] = useState(null), [open, setOpen] = useState(null), [invite, setInvite] = useState(null), [scan, setScan] = useState(s.scan), [got, setGot] = useState(null);
   const load = () => auth('/security').then(setD).catch(e => toast(e.message)), act = (f, text) => sure(f).then(r => { if (text) toast(text); load(); return r; }).catch(e => { toast(e.message); });
@@ -191,5 +204,6 @@ export function AccountSettings() {
     <TmdbRow open={open === 'tmdb'} toggle={() => setOpen(open === 'tmdb' ? null : 'tmdb')} onSaved={() => auth('').then(x => setScan(x.scan)).catch(() => {})} />
     <Row title="Made ready in advance" help={scan?.prep?.what ? `Working on ${scan.prep.what}: ${scan.prep.done} of ${scan.prep.total}. Pauses while someone is watching.` : 'Subtitles, pictures on the timeline, and where intros and credits are.'}>{!scan?.prep?.what && !scan?.running && <span class="sub">Up to date</span>}</Row>
     <Row title="Watch history from Jellyfin" help={got ? `Copied to ${session.user.name}: ${got.watched} watched, ${got.begun} in progress, ${got.listed} in the list.${got.missing ? ` ${got.missing} are not in this library.` : ''}` : `Copies what you watched there to ${session.user.name}. Nothing changes in Jellyfin.`}><button class="btn small" aria-expanded={open === 'jf'} onClick={() => setOpen(open === 'jf' ? null : 'jf')}>Copy history</button></Row>
-    {open === 'jf' && <div class="drawer"><Form title="Your Jellyfin account" text="Your password is used once and not kept." action="Copy history" busyText="Copying" onDo={async f => { setGot(await auth('/import', 'POST', f)); setOpen(null); dispatchEvent(new Event('afterglow:seen')); }}><Field label="Address" name="url" type="url" defaultValue={`http://${location.hostname}:8096`} /><Field label="Name" name="name" autoComplete="off" autoCapitalize="none" /><Field label="Password" name="password" type="password" autoComplete="off" required={false} /></Form></div>}</section>}</>;
+    {open === 'jf' && <div class="drawer"><Form title="Your Jellyfin account" text="Your password is used once and not kept." action="Copy history" busyText="Copying" onDo={async f => { setGot(await auth('/import', 'POST', f)); setOpen(null); dispatchEvent(new Event('afterglow:seen')); }}><Field label="Address" name="url" type="url" defaultValue={`http://${location.hostname}:8096`} /><Field label="Name" name="name" autoComplete="off" autoCapitalize="none" /><Field label="Password" name="password" type="password" autoComplete="off" required={false} /></Form></div>}</section>}
+  {owner && <Backups />}</>;
 }

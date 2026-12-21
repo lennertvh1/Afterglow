@@ -1,11 +1,16 @@
 // Personal settings: stored per user on the server, with a local copy so they apply instantly.
 import { useEffect, useState } from 'preact/hooks';
-import { prefs, server, session } from './api.js';
+import { own, prefs, server, session } from './api.js';
 
-export const DEFAULTS = { autoplay: true, countdown: 10, nextCard: 30, skipIntro: false, audio: '', subs: '', subSize: 100, subLift: 10, subBg: false, subColor: 'white' };
+export const DEFAULTS = { autoplay: true, countdown: 10, nextCard: 30, skipIntro: false, audio: '', subs: '', subSize: 100, subLift: 10, subBg: false, subColor: 'white', notify: true };
 let cur = DEFAULTS, owner = null, timer, pending = {};
 const subs = new Set(), emit = () => subs.forEach(f => f());
 export const settings = () => cur;
+// Over the internet the upload of your home connection is the limit, so away from home has its own quality.
+export const away = () => !!own.state?.away;
+const qualityKey = () => away() ? 'qualityAway' : 'quality';
+export const quality = () => prefs.get(qualityKey(), away() ? 8e6 : 200e6);
+export const setQuality = v => prefs.set(qualityKey(), v);
 
 async function load() {
   const id = session.user?.id || null;

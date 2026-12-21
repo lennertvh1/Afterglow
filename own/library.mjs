@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { pic } from './tmdb.mjs';
+import { Refused } from './auth.mjs';
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -78,7 +79,7 @@ export class Library {
     const roots = this.roots, all = [...roots.shows, ...roots.movies];
     Object.assign(this.state, { running: true, done: 0, total: 0, error: null }); const found = [], loose = new Map(), seen = new Set(), readable = [];
     const dirs = new Set(); for (const kind of ['shows', 'movies']) for (const root of roots[kind]) { dirs.add(root); try { for await (const rel of walk(root)) { const file = path.join(root, rel); for (let d = path.dirname(file); d.startsWith(root) && !dirs.has(d); d = path.dirname(d)) dirs.add(d); if (SUBS.test(rel)) (loose.get(path.dirname(file)) || loose.set(path.dirname(file), []).get(path.dirname(file))).push(file); else found.push({ kind, root, rel, file }); } readable.push(root); } catch (e) { this.state.error = `Cannot read ${root}: ${e.code || e.message}`; } }
-    this.dirs = dirs; this.state.total = found.length; this.early = false;
+    this.dirs = dirs; this.state.total = found.length; this.early = false; const before = new Set(this.items.keys());
     const byPath = new Map([...this.items.values()].filter(i => i.path).map(i => [i.path, i])), jobs = [...found];
     await Promise.all([1, 2, 3].map(async () => { for (let f; (f = jobs.shift());) { try { await this.take(f, byPath, seen); } catch (e) { this.log(`Skipped ${f.rel}: ${e.message.split('\n')[0]}`); } this.state.done++; if (this.state.done % 10 === 0) this.index(); } }));
     // Files outside the chosen folders leave the library; progress is kept for when they come back.
@@ -88,6 +89,7 @@ export class Library {
     const used = new Set([...this.items.values()].filter(i => i.type === 'Episode').map(i => i.series)); for (const i of [...this.items.values()]) if (i.type === 'Series' && !used.has(i.id)) this.drop(i.id);
     for (const i of [...this.items.values()]) if (i.path && seen.has(i.path)) { const side = await beside(i.path, loose.get(path.dirname(i.path)) || []); if (JSON.stringify(side) !== JSON.stringify(i.side || [])) this.put({ ...i, side }); }
     this.index(); for (const i of [...this.items.values()]) if (i.type !== 'Episode') await this.describe(i).catch(e => this.log(`No details for ${i.name}: ${e.message}`)); this.index();
+    const added = [...this.items.values()].filter(i => i.type === 'Episode' && !before.has(i.id)); if (added.length && before.size) await this.onNew?.(added);
   }
   async take({ kind, root, rel, file }, byPath, seen) {
     const s = await stat(file), old = byPath.get(file), same = old && old.size === s.size && old.mtime === Math.round(s.mtimeMs); if (same && old.root === root && (old.type === 'Episode') === (kind === 'shows')) { seen.add(file); return; }
@@ -123,6 +125,21 @@ export class Library {
     for (const e of eps) { const m = byNo.get(`${e.season}x${e.episode}`); this.put({ ...e, described: this.now(), ...(m ? { name: m.name, overview: strip(m.summary), still: m.image?.original || null, aired: m.airstamp || m.airdate || null, rating: m.rating?.average || null } : {}) }); }
     // Better artwork when there is a TMDB key. Without it everything else still works.
     if (this.tmdb?.on) { const x = this.items.get(i.id), tid = x.tmdbId || await this.tmdb.show(x.ids, x.name, x.year), a = tid ? await this.tmdb.art('tv', tid) : null; this.put({ ...this.items.get(i.id), tmdbId: tid, viaTmdb: true, ...(a ? { backdrop: a.backdrops[0] || x.backdrop, logo: await this.tmdb.logo(a.logos) } : {}) }); }
+  }
+  // Another match, chosen by hand: shows from TVmaze, movies from TMDB.
+  async matches(i, text) {
+    const q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 100) || i.fileName || i.name;
+    if (i.type === 'Series') return (await this.maze.get(`/search/shows?q=${encodeURIComponent(q)}`, true) || []).slice(0, 12).map(({ show: s }) => ({ key: `maze:${s.id}`, name: s.name, year: Number(s.premiered?.slice(0, 4)) || null, about: [s.network?.name || s.webChannel?.name, s.status === 'Ended' ? 'Ended' : s.status === 'Running' ? 'Running' : null, s.language].filter(Boolean).join(', '), overview: strip(s.summary).slice(0, 260), poster: s.image?.medium || null }));
+    if (!this.tmdb?.on) throw new Refused(409, 'Movies are looked up with TMDB. Add a TMDB key in Settings first.');
+    const y = /^(.*?)[ (]*((?:19|20)\d{2})\)?$/.exec(q), r = await this.tmdb.get('/search/movie', { query: y ? y[1] : q, ...(y ? { year: y[2] } : {}) });
+    return (r?.results || []).slice(0, 12).map(m => ({ key: `tmdb:${m.id}`, name: m.title, year: Number(m.release_date?.slice(0, 4)) || null, about: m.original_title && m.original_title !== m.title ? m.original_title : '', overview: (m.overview || '').slice(0, 260), poster: pic(m.poster_path, 'w342') }));
+  }
+  async rematch(i, key) {
+    const [src, n] = key.split(':'), id = Number(n); if (!Number.isSafeInteger(id) || id <= 0) throw new Refused(400, 'Choose a title from the list.');
+    if (i.type === 'Series' && src === 'maze') { this.put({ ...i, maze: id, tmdbId: null, ids: null, look: 0, described: 0, viaTmdb: false, logo: null, backdrop: null, poster: null, own: null, fixed: true }); await this.show(this.items.get(i.id), this.episodes.get(i.id) || []); }
+    else if (i.type === 'Movie' && src === 'tmdb') { this.put({ ...i, tmdbId: id, described: 0, own: null, fixed: true }); await this.movie(this.items.get(i.id)); }
+    else throw new Refused(400, 'Choose a title from the list.');
+    this.index(); return this.items.get(i.id);
   }
   async movie(i) {
     const get = (p, q) => this.tmdb.get(p, q);

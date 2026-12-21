@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, exe: 'desktop/out/win-unpacked/Afterglow.exe', files: 'desktop/out/Afterglow-Setup.exe' }
-          - { os: macos-latest, exe: 'desktop/out/mac-arm64/Afterglow.app/Contents/MacOS/Afterglow', files: 'desktop/out/*.dmg' }
+          - { os: macos-latest, exe: 'desktop/out/mac-arm64/Afterglow.app/Contents/MacOS/Afterglow', files: 'desktop/out/*.dmg desktop/out/*.zip' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -50,6 +50,10 @@ jobs:
             hdiutil attach -nobrowse -mountpoint /tmp/dmg desktop/out/Afterglow-Mac-arm64.dmg && cp -R /tmp/dmg/Afterglow.app /Applications/ && exe=/Applications/Afterglow.app/Contents/MacOS/Afterglow
           fi
           echo "Installed as $exe"; node desktop/e2e/run.mjs "$exe"
+      - name: Update itself
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then node desktop/e2e/update.mjs "$(find "$(cygpath "$LOCALAPPDATA")/Programs" -name Afterglow.exe | head -1)" win desktop/out/Afterglow-Setup.exe
+          else node desktop/e2e/update.mjs /Applications/Afterglow.app/Contents/MacOS/Afterglow mac-arm64 desktop/out/Afterglow-Mac-arm64.zip; fi
       - name: Check the Mac signature
         if: runner.os == 'macOS'
         run: for a in desktop/out/mac*/Afterglow.app; do codesign --verify --deep --strict --verbose=2 "$a"; dwarfdump --uuid "$a/Contents/MacOS/Afterglow"; done
@@ -57,7 +61,9 @@ jobs:
         if: always()
         with: { name: 'screens-${{ runner.os }}', path: e2e-out, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
-        with: { name: 'app-${{ runner.os }}', path: '${{ matrix.files }}', if-no-files-found: error, retention-days: 5 }
+        with: { name: 'app-${{ runner.os }}', path: 'desktop/out/Afterglow-Setup.exe
+            desktop/out/*.dmg
+            desktop/out/*.zip', if-no-files-found: error, retention-days: 5 }
 
   publish:
     needs: app
@@ -73,3 +79,11 @@ jobs:
         run: |
           gh release view desktop-beta >/dev/null 2>&1 || gh release create desktop-beta --prerelease --target "$GITHUB_SHA" --title "Afterglow for Windows and macOS (test version)" --notes "Download movies and episodes and watch them without a connection; your progress goes back to your server. Needs the test version of the server. Windows: Afterglow-Setup.exe. Mac with an M chip: arm64. Mac with an Intel chip: x64. The app is not signed with a paid certificate, so Windows and macOS ask for confirmation the first time."
           gh release upload desktop-beta files/* --clobber
+          # The list with fingerprints goes last, so an app never sees a version whose files are not there yet.
+          VERSION="0.1.${{ github.run_number }}" python3 -c "
+          import hashlib, json, os
+          out = {'version': os.environ['VERSION'], 'files': {}}
+          for k, n in [('win', 'Afterglow-Setup.exe'), ('mac-arm64', 'Afterglow-Mac-arm64.zip'), ('mac-x64', 'Afterglow-Mac-x64.zip')]:
+              b = open('files/' + n, 'rb').read(); out['files'][k] = {'name': n, 'sha256': hashlib.sha256(b).hexdigest(), 'size': len(b)}
+          json.dump(out, open('version.json', 'w'))"
+          gh release upload desktop-beta version.json --clobber

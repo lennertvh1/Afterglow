@@ -238,8 +238,20 @@ function Artwork({ i, close }) {
     {!d ? !err && <Loading /> : d[kind].length ? <div class="choices" data-kind={kind}>{d[kind].map((x, n) => <button key={x.url} disabled={busy} onClick={() => pick(x.url)} aria-label={`${cap(kind)} ${n + 1}`}><img src={`/jf/Choices/${i.Id}/${kind}/${n}`} alt="" loading="lazy" /></button>)}</div> : <p class="quiet">There is nothing to choose from for this title.</p>}
     <div class="acts"><button class="btn" disabled={busy} onClick={() => pick(null)}>Use the automatic choice</button></div></div></dialog>;
 }
+// The owner can choose the right title when a show or movie was recognised wrongly.
+function Match({ i, close }) {
+  const ref = useRef(), [q, setQ] = useState(i.Type === 'Movie' && i.ProductionYear ? `${i.Name} ${i.ProductionYear}` : i.Name), [d, setD] = useState(null), [err, setErr] = useState(null), [busy, setBusy] = useState(false);
+  const look = async text => { setErr(null); setD(null); try { setD((await api.matches(i.Id, text)).list); } catch (e) { setErr(e.message); setD([]); } };
+  useEffect(() => { ref.current.showModal(); look(q); }, []);
+  const pick = async x => { if (busy) return; if (x.current) return ref.current.close(); setBusy(true); try { const r = await api.rematch(i.Id, x.key); changed(); toast(`Now matched with ${r.name}`); ref.current.close(); } catch (e) { setErr(e.message); setBusy(false); } };
+  return <dialog class="sheet wide" ref={ref} onClose={close} onClick={e => e.target === ref.current && ref.current.close()}><div><header><h2>Fix match</h2><button class="ico" onClick={() => ref.current.close()} aria-label="Close"><Icon n="x" /></button></header>
+    <p class="sub">{i.Type === 'Series' ? 'Shows are looked up on TVmaze.' : 'Movies are looked up on TMDB.'} Choose the right title. Description, {i.Type === 'Series' ? 'episode names, ' : ''}cast and artwork follow.</p>
+    <form class="look" onSubmit={e => { e.preventDefault(); if (q.trim()) look(q); }}><input value={q} onInput={e => setQ(e.target.value)} aria-label="Title to look for" autoComplete="off" /><button class="btn" disabled={!d}>Search</button></form>
+    {err && <p class="error" role="alert">{err}</p>}{busy && <p class="sub" role="status">Looking up the details</p>}
+    {!d ? <Loading /> : d.length ? <ul class="matches">{d.map(x => <li key={x.key}><button disabled={busy} aria-current={x.current || undefined} onClick={() => pick(x)}><span class="pict">{x.poster ? <img src={x.poster} alt="" loading="lazy" /> : <Icon n="film" />}</span><span class="what"><b>{x.name}{x.year ? ` (${x.year})` : ''}</b>{(x.current || x.about) && <small>{[x.current && 'Current match', x.about].filter(Boolean).join(', ')}</small>}{x.overview && <span>{x.overview}</span>}</span></button></li>)}</ul> : !err && <p class="quiet">Nothing found. Try another spelling or fewer words.</p>}</div></dialog>;
+}
 export function Detail({ id }) {
-  const [art, setArt] = useState(false);
+  const [art, setArt] = useState(false), [fix, setFix] = useState(false);
   const { data: i, error, reload, mutate } = useData(`item:${session.user.id}:${id}`, () => api.item(id));
   const { data: like } = useData(`like:${session.user.id}:${id}`, () => api.similar(id).catch(() => []));
   const { data: next } = useData(`next:${session.user.id}:${id}`, async () => i?.Type === 'Movie' ? null : (await api.nextUp(id).catch(() => []))[0] || null);
@@ -261,7 +273,7 @@ export function Detail({ id }) {
         {!isOffline() && <button class="btn big alt" aria-pressed={!!i.UserData?.IsFavorite} onClick={() => mark('favorite', 'IsFavorite')}><Icon n="heart" /><span>{i.UserData?.IsFavorite ? 'In your list' : 'Add to list'}</span></button>}
         <button class="btn big alt" aria-pressed={!!i.UserData?.Played} onClick={() => mark('played', 'Played')}><Icon n="check" /><span>{i.UserData?.Played ? 'Watched' : 'Mark as watched'}</span></button>
         {canDownload() && <button class="btn big alt" onClick={() => askDownload(i)}><Icon n="down" /><span>Download</span></button>}
-        {alone.state?.account?.role === 'owner' && <button class="btn big alt" onClick={() => setArt(true)}><Icon n="film" /><span>Artwork</span></button>}</div>{art && <Artwork i={i} close={() => setArt(false)} />}
+        {alone.state?.account?.role === 'owner' && !isOffline() && <button class="btn big alt" aria-haspopup="menu" onClick={e => menuAt(e.currentTarget, () => ({ items: [{ icon: 'film', label: 'Choose artwork', run: () => setArt(true) }, { icon: 'search', label: 'Fix match', run: () => setFix(true) }] }))}><Icon n="more" /><span>Edit</span></button>}</div>{art && <Artwork i={i} close={() => setArt(false)} />}{fix && <Match i={i} close={() => setFix(false)} />}
     </Stage>
     <div class="about"><p class="story">{i.Overview || 'No description yet.'}</p>
       <dl class="panel">{[['Director', crew('Director')], ['Writer', crew('Writer')], ['Genre', i.Genres?.join(', ')], ['Studio', i.Studios?.slice(0, 2).map(s => s.Name).join(', ')]].filter(x => x[1]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></div>

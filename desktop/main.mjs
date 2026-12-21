@@ -1,7 +1,8 @@
 // Afterglow for Windows and macOS. With a connection it shows your server; without one it shows what is kept here.
-import { app, BrowserWindow, Menu, ipcMain, net, powerSaveBlocker, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, ipcMain, net, powerSaveBlocker, protocol, session, shell } from 'electron';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, rename, stat, statfs, writeFile } from 'node:fs/promises';
+import { Updater } from './update.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -16,7 +17,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'afterglow', privileges: { stand
 if (process.env.AFTERGLOW_HOME) app.setPath('userData', process.env.AFTERGLOW_HOME);
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let win, shelf, queue, config = { server: null, profile: null }, reach = false, offline = false, awake = null;
+let updater, win, shelf, queue, config = { server: null, profile: null }, reach = false, offline = false, awake = null;
 const home = (...p) => path.join(app.getPath('userData'), ...p), tell = what => { if (win && !win.isDestroyed()) win.webContents.send('afterglow', what); };
 const saveConfig = async () => { await writeFile(home('config.json.new'), JSON.stringify(config)); await rename(home('config.json.new'), home('config.json')); };
 const me = () => config.profile?.id || null;
@@ -36,8 +37,15 @@ let syncing = null; const sync = () => syncing ??= (async () => {
   const id = a.profile.id, events = shelf.pending(id), changed = shelf.mine.changed[id];
   const r = await ask('/api/downloads/sync', { method: 'POST', body: JSON.stringify({ profile: id, events: events.map(e => e.send), items: shelf.list(id).map(i => i.item) }) }); if (r.ok) { await shelf.told(id, events, await r.json()); if (events.length) tell({ type: 'synced', count: events.length }); }
   if (changed && Object.keys(changed).length) { const x = await ask('/api/settings', { method: 'PUT', body: JSON.stringify(changed) }); if (x.ok || x.status === 400) delete shelf.mine.changed[id]; } const s = await ask('/api/settings'); if (s.ok && !shelf.mine.changed[id]) { shelf.mine.settings[id] = await s.json(); await shelf.save('mine'); }
-  queue.run(id);
+  queue.run(id); await news();
 })().catch(() => {}).finally(() => { syncing = null; });
+
+// New episodes, shown by the system. Only what arrived since the last look; the first time nothing.
+let lastNews = 0; async function news() {
+  if (Date.now() - lastNews < 5 * 60e3) return; lastNews = Date.now(); const r = await ask(`/api/news${config.newsSince ? `?since=${config.newsSince}` : ''}`).then(x => x.ok ? x.json() : null).catch(() => null); if (!r) return;
+  const first = !config.newsSince; config.newsSince = r.now; await saveConfig(); if (first || !Notification.isSupported()) return; const shows = new Map(); for (const n of r.list || []) (shows.get(n.series) || shows.set(n.series, []).get(n.series)).push(n);
+  for (const [series, l] of shows) { const one = l.length === 1 && l[0], n = new Notification({ title: l[0].show, body: one ? `S${one.season} E${one.episode} ${one.title} is ready to watch.` : `${l.length} new episodes are ready to watch.`, silent: false }); n.on('click', () => { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (reach) win.loadURL(`${config.server}/title/${series}`).catch(() => {}); }); n.show(); }
+}
 
 // Looks around on the home network.
 async function scan() {
@@ -74,6 +82,7 @@ const calls = {
   state: async () => ({ server: config.server, reach, offline, version: app.getVersion() }),
   go: async (where, item) => { if (where === 'offline') await away(/^[0-9a-f]{32}$/.test(item) ? `/watch/${item}` : '/'); else if (where === 'online') { if (!config.server) return choose(); reach = !!await hello(config.server); if (!reach) throw new Error('The server is still not responding.'); await syncing; await sync(); await online(); } else if (where === 'server') await choose(); },
   connect, scan,
+  update: async () => updater.view(), check: async () => { await updater.check(true); return updater.view(); }, install: async () => updater.install(),
 };
 ipcMain.handle('afterglow', async (e, name, ...a) => {
   // Only the top page of your own server or of the app itself.
@@ -114,7 +123,9 @@ app.whenReady().then(async () => {
   await mkdir(home(), { recursive: true }); try { config = { ...config, ...JSON.parse(await readFile(home('config.json'), 'utf8')) }; } catch { /* first start */ }
   shelf = await new Shelf(home('library')).open(); let soon; queue = await new Queue({ shelf, file: home('queue.json'), ask, changed: () => { soon ??= setTimeout(() => { soon = null; tell({ type: 'list' }); }, 150); } }).open();
   ses().setUserAgent(ses().getUserAgent().replace(/ Electron\/\S+/, '').replace(/ [Aa]fterglow\S*\/\S+/, '') + ` AfterglowDesktop/${app.getVersion()} (${mac ? 'Mac' : process.platform === 'win32' ? 'Windows' : 'Linux'})`);
-  ses().setPermissionRequestHandler((w, what, ok, d) => ok(['fullscreen', 'clipboard-sanitized-write'].includes(what) && mineUrl(d.requestingUrl))); ses().setPermissionCheckHandler((w, what, origin) => ['fullscreen', 'clipboard-sanitized-write'].includes(what) && mineUrl(origin));
+  ses().setPermissionRequestHandler((w, what, ok, d) => ok(['fullscreen', 'clipboard-sanitized-write', 'notifications'].includes(what) && mineUrl(d.requestingUrl))); ses().setPermissionCheckHandler((w, what, origin) => ['fullscreen', 'clipboard-sanitized-write'].includes(what) && mineUrl(origin));
   protocol.handle('afterglow', req => local(req).catch(e => json(e.status || 500, { error: e.status ? e.message : 'Something went wrong in the app.' })));
-  menu(); await open(); await sync(); setInterval(sync, 20000); setInterval(() => { if (reach && queue.list.some(q => q.state === 'server') && me()) queue.run(me()); }, 3000);
+  if (process.platform === 'win32') app.setAppUserModelId('io.github.lennertvh1.afterglow');
+  updater = new Updater({ dir: home('update'), version: app.getVersion(), feed: process.env.AFTERGLOW_UPDATE_URL, fetch: (u, o) => net.fetch(u, o), changed: () => tell({ type: 'update' }), quit: () => app.quit(), exe: app.getPath('exe'), packaged: app.isPackaged || !!process.env.AFTERGLOW_UPDATE_URL });
+  menu(); await open(); await sync(); setInterval(sync, 20000); updater.start(); setInterval(() => { if (reach && queue.list.some(q => q.state === 'server') && me()) queue.run(me()); }, 3000);
 });

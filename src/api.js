@@ -97,6 +97,12 @@ export const api = {
   clearDownloads: () => request('/api/downloads', { method: 'DELETE' }),
   artwork: id => request(`/api/auth/artwork/${id}`),
   setArtwork: (id, kind, url) => request(`/api/auth/artwork/${id}`, { method: 'PUT', body: { kind, url } }),
+  matches: (id, q) => request(`/api/auth/match/${id}?${new URLSearchParams({ q })}`),
+  rematch: (id, key) => request(`/api/auth/match/${id}`, { method: 'PUT', body: { key } }),
+  news: since => request(`/api/news${since ? `?since=${since}` : ''}`),
+  pushAdd: s => request('/api/news/push', { method: 'POST', body: s }),
+  pushDrop: endpoint => request('/api/news/push', { method: 'DELETE', body: { endpoint } }),
+  pushTest: () => request('/api/news/test', { method: 'POST', body: {} }),
   follow: (id, on) => server(`/follows/${id}`, null, { method: on ? 'PUT' : 'DELETE' }),
 };
 

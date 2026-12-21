@@ -14,6 +14,8 @@ import { Watcher } from './watch.mjs';
 import { Tmdb } from './tmdb.mjs';
 import { Downloads } from './downloads.mjs';
 import { Folders } from './folders.mjs';
+import { Backups } from './backup.mjs';
+import { Push } from './push.mjs';
 
 const T = 1e7, HEX = /^[0-9a-f]{32}$/, MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' };
 const tag = s => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -25,15 +27,16 @@ async function body(req, max = 262144) {
 }
 
 export class Own {
-  constructor({ data, folders, maze, tmdb, publicUrl, trustProxy, deviceName, activity, onProfileGone, log, probeFile, fetchFn = fetch }) {
+  constructor({ data, folders, maze, tmdb, publicUrl, trustProxy, deviceName, activity, onProfileGone, log, probeFile, fetchFn = fetch, backupDir, backupFiles = [], wants = () => true, onRestart = () => {} }) {
     this.db = openDb(path.join(data, 'afterglow.db')); this.art = path.join(data, 'artwork'); this.deviceName = deviceName; this.activity = activity; this.onProfileGone = onProfileGone || (() => {}); this.fetchFn = fetchFn; this.trustProxy = trustProxy;
-    this.db.run('CREATE TABLE IF NOT EXISTS synced(id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT'); this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log }); this.lastFile = 0;
+    this.db.run('CREATE TABLE IF NOT EXISTS synced(id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT'); this.db.run('CREATE TABLE IF NOT EXISTS news(profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, item TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(profile, item)) STRICT'); this.wants = wants; this.onRestart = onRestart; this.proxies = trustProxy === '1' || trustProxy === true ? true : String(trustProxy || '').split(',').map(s => s.trim()).filter(Boolean); this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log }); this.lastFile = 0;
     this.prep = new Prep({ db: this.db, dir: path.join(data, 'thumbnails'), gpu: () => this.streams.gpu, busy: () => this.streams.busy || Date.now() - this.lastFile < 60000, log }); this.watcher = new Watcher(() => this.look());
     this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.tmdb = new Tmdb(this.db, tmdb || {}); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb: this.tmdb, log, probeFile }); this.downloads = new Downloads({ db: this.db, dir: path.join(data, 'downloads'), lib: this.lib, gpu: () => this.streams.gpu, log, side: async i => { const out = []; for (const s of (i.side || []).slice(0, 12)) { const f = await this.subs.file(i, s.Index).catch(() => null); if (f) out.push({ path: f, Language: s.Language }); } return out; } });
+    this.lib.onNew = l => this.announce(l).catch(e => log?.(`Notifications: ${e.message}`)); this.backups = new Backups({ db: this.db, data, dir: backupDir || path.join(data, 'backups'), files: backupFiles, log }); this.push = new Push(this.db, { fetchFn, subject: () => this.public?.protocol === 'https:' ? this.public.origin : 'mailto:afterglow@example.invalid', log });
   }
-  start() { this.streams.ready.then(() => this.downloads.start()).catch(e => this.lib.log(`Downloads: ${e.message}`)); this.look(); this.timer = setInterval(() => this.look(), 15 * 60e3); this.timer.unref(); }
+  start() { this.backups.start(); this.streams.ready.then(() => this.downloads.start()).catch(e => this.lib.log(`Downloads: ${e.message}`)); this.look(); this.timer = setInterval(() => this.look(), 15 * 60e3); this.timer.unref(); }
   look() { return this.lib.scan(true).then(() => { if (this.closing) return; this.watcher.set(this.lib.dirs || []); if (this.lib.early) { clearTimeout(this.soon); this.soon = setTimeout(() => this.look(), 25000); this.soon.unref(); } this.warm(); }); }
-  async stop() { clearInterval(this.timer); this.closing = true; clearTimeout(this.soon); this.watcher.set([]); this.prep.stop(); this.downloads.stop(); await this.streams.end(); }
+  async stop() { this.backups.stop(); clearInterval(this.timer); this.closing = true; clearTimeout(this.soon); this.watcher.set([]); this.prep.stop(); this.downloads.stop(); await this.streams.end(); }
   // In quiet moments everything is made ready: subtitles, pictures for the timeline, and where intros and credits are.
   async warm() {
     if (this.warming) { this.again = true; return; } this.warming = true; const P = this.prep;
@@ -52,8 +55,8 @@ export class Own {
 
   // ---------- Who is asking ----------
   ctx(req) {
-    const host = req.headers.host || '', fwd = this.trustProxy ? req.headers['x-forwarded-for']?.split(',').at(-1).trim() : null, secure = !!this.public && this.public.protocol === 'https:' && host === this.public.host;
-    return { ip: fwd || (req.socket.remoteAddress || '').replace(/^::ffff:/, ''), device: this.deviceName(req.headers['user-agent']), secure, origin: secure ? this.public.origin : `http://${host}` };
+    const host = req.headers.host || '', peer = (req.socket.remoteAddress || '').replace(/^::ffff:/, ''), fwd = this.proxies === true || this.proxies.includes(peer) ? req.headers['x-forwarded-for']?.split(',').at(-1).trim() || null : null, secure = !!this.public && this.public.protocol === 'https:' && host === this.public.host;
+    return { ip: fwd || peer, away: !!fwd && !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|fd|fe80|::1$)/.test(fwd), device: this.deviceName(req.headers['user-agent']), secure, origin: secure ? this.public.origin : `http://${host}` };
   }
   cookie(ctx, token) { return `${ctx.secure ? '__Host-afterglow' : 'afterglow'}=${token || ''}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? 5184000 : 0}${ctx.secure ? '; Secure' : ''}`; }
   session(req, ctx = this.ctx(req)) { const name = ctx.secure ? '__Host-afterglow' : 'afterglow', m = (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith(`${name}=`)); return this.auth.session(m?.slice(name.length + 1)); }
@@ -62,7 +65,7 @@ export class Own {
   // A signed-in profile, in the shape the rest of the server uses.
   who(req) { const ctx = this.ctx(req); this.sameSite(req, ctx); const s = this.session(req, ctx); if (!s) throw new Refused(401, 'Sign in first.'); if (!s.profile) throw new Refused(409, 'Choose a profile first.'); return { id: s.profile.id, name: s.profile.name, admin: s.account.role === 'owner', token: this.auth.ticket(s.profile.id) }; }
 
-  state(s, ctx) { return { mode: 'own', setup: this.auth.needsSetup, passkeys: ctx.secure, account: s?.account || null, profile: s?.profile || null, choose: s?.account.role === 'owner' && !this.folders.chosen, profiles: s ? this.auth.profiles(s.account.id) : [], scan: s ? { ...this.lib.state, prep: this.prep.state } : null }; }
+  state(s, ctx) { return { mode: 'own', setup: this.auth.needsSetup, passkeys: ctx.secure, away: ctx.away, address: this.public?.protocol === 'https:' ? this.public.origin : null, secure: ctx.secure, account: s?.account || null, profile: s?.profile || null, choose: s?.account.role === 'owner' && !this.folders.chosen, profiles: s ? this.auth.profiles(s.account.id) : [], scan: s ? { ...this.lib.state, prep: this.prep.state } : null }; }
   async authApi(req, res, url) {
     const p = url.pathname.slice('/api/auth'.length), m = req.method, ctx = this.ctx(req), A = this.auth; this.sameSite(req, ctx);
     const enter = r => { this.activity()?.add({ id: r.session.profile?.id || null, name: r.session.account.name }, 'signin', { device: ctx.device, ip: ctx.ip }); return json(res, 200, this.state(r.session, ctx), { 'set-cookie': this.cookie(ctx, r.token) }); };
@@ -101,6 +104,11 @@ export class Own {
     if (p === '/folders' && m === 'PUT') { A.owner(s); A.fresh(s); this.lib.roots = await this.folders.save(await body(req)); this.look(); return again(); }
     if ((k = p.match(/^\/artwork\/([0-9a-f]{32})$/)) && m === 'GET') { A.owner(s); return json(res, 200, await this.choices(k[1])); }
     if (k && m === 'PUT') { A.owner(s); const b = await body(req), offer = await this.choices(k[1]), list = Object.hasOwn(offer, b.kind) && offer[b.kind]; if (!list || (b.url !== null && !list.some(x => x.url === b.url))) throw new Refused(400, 'That picture is not available.'); const i = this.lib.items.get(k[1]), o = { ...i.own }; if (b.url === null) delete o[b.kind]; else o[b.kind] = b.url; this.lib.put({ ...i, own: o }); return json(res, 200, { ok: true }); }
+    if ((k = p.match(/^\/match\/([0-9a-f]{32})$/)) && m === 'GET') { A.owner(s); const i = this.lib.items.get(k[1]); if (!i || i.type === 'Episode') throw new Refused(404, 'Not found.'); const list = await this.lib.matches(i, url.searchParams.get('q')); this.found ??= new Map(); if (this.found.size > 50) this.found.clear(); this.found.set(k[1], list); return json(res, 200, { list: list.map((x, n) => ({ ...x, poster: x.poster ? `/jf/Match/${k[1]}/${n}` : null, current: x.key === (i.type === 'Series' ? `maze:${i.maze}` : `tmdb:${i.tmdbId}`) })) }); }
+    if (k && m === 'PUT') { A.owner(s); const b = await body(req), hit = this.found?.get(k[1])?.find(x => x.key === b.key), i = this.lib.items.get(k[1]); if (!hit || !i) throw new Refused(400, 'Search again and choose a title from the list.'); const n = await this.lib.rematch(i, hit.key); this.offers?.delete(k[1]); return json(res, 200, { name: n.name }); }
+    if (p === '/backups' && m === 'GET') { A.owner(s); return json(res, 200, { list: await this.backups.list(), dir: this.backups.dir, error: this.backups.state.error }); }
+    if (p === '/backups' && m === 'POST') { A.owner(s); await this.backups.make(); return json(res, 200, { list: await this.backups.list() }); }
+    if ((k = p.match(/^\/backups\/([\dT-]{17})\/restore$/)) && m === 'POST') { A.owner(s); A.fresh(s); await this.backups.restore(k[1]); json(res, 200, { ok: true }); setTimeout(() => this.onRestart(), 400); return; }
     if (p === '/tmdb' && m === 'GET') { A.owner(s); return json(res, 200, this.tmdb.state); }
     if (p === '/tmdb' && m === 'PUT') { A.owner(s); A.fresh(s); const k = `tmdb:${s.account.id}`; A.guard(k); try { await this.tmdb.save((await body(req)).key ?? null); } catch (e) { A.miss(k); throw e; } A.clearMisses(k); this.offers?.clear(); this.look(); return json(res, 200, this.tmdb.state); }
     if (p === '/import' && m === 'POST') { A.owner(s); if (!s.profile) throw new Refused(409, 'Choose a profile first.'); return json(res, 200, await this.importFrom(await body(req), s.profile.id)); }
@@ -116,6 +124,32 @@ export class Own {
     if (p === '/sync' && m === 'POST') return json(res, 200, await this.sync(u, await body(req), this.ctx(req).device));
     if ((k = p.match(/^\/([0-9a-f]{32})$/)) && m === 'DELETE') { await D.cancel(u.id, k[1]); return json(res, 200, { ok: true }); }
     throw new Refused(404, 'Not found.');
+  }
+
+  // ---------- New episodes ----------
+  async newsApi(req, res, url) {
+    const u = this.who(req), p = url.pathname.slice('/api/news'.length), m = req.method, ctx = this.ctx(req);
+    if (p === '' && m === 'GET') { const since = Math.max(0, Number(url.searchParams.get('since')) || 0); return json(res, 200, { list: this.news(u.id, since), key: this.push.public, devices: this.push.count(u.id), now: Date.now() }); }
+    if (p === '/push' && m === 'POST') { this.push.add(u.id, await body(req, 8192), ctx.device); return json(res, 200, { devices: this.push.count(u.id) }); }
+    if (p === '/push' && m === 'DELETE') { this.push.drop(u.id, (await body(req, 8192)).endpoint); return json(res, 200, { devices: this.push.count(u.id) }); }
+    if (p === '/test' && m === 'POST') { const n = await this.push.send(u.id, { title: 'Afterglow', body: 'Notifications work on this device.', url: '/settings', tag: 'test' }); return json(res, 200, { sent: n }); }
+    throw new Refused(404, 'Not found.');
+  }
+  news(profile, since = 0) {
+    return this.db.all('SELECT item, at FROM news WHERE profile=? AND at>? ORDER BY at DESC LIMIT 50', profile, since).map(r => { const e = this.lib.items.get(r.item), s = e && this.lib.items.get(e.series); return s ? { item: e.id, series: s.id, show: s.name, season: e.season, episode: e.episode, title: e.name, at: r.at } : null; }).filter(Boolean);
+  }
+  // New episodes of a show that someone is watching or has in their list. Old seasons that are added later do not count.
+  async announce(list) {
+    const now = Date.now(), fresh = list.filter(e => !e.aired || now - Date.parse(e.aired) < 30 * 864e5), shows = new Map(); for (const e of fresh) (shows.get(e.series) || shows.set(e.series, []).get(e.series)).push(e);
+    this.db.run('DELETE FROM news WHERE at<?', now - 60 * 864e5);
+    for (const { id: profile } of this.db.all('SELECT id FROM profiles')) {
+      if (!this.wants(profile)) continue; const marks = this.marks(profile);
+      for (const [sid, eps] of shows) {
+        const s = this.lib.items.get(sid), all = this.lib.episodes.get(sid) || [], follows = marks.get(sid)?.fav || all.some(e => !eps.includes(e) && (marks.get(e.id)?.played || marks.get(e.id)?.pos)), mine = eps.filter(e => !marks.get(e.id)?.played).sort((a, b) => a.season - b.season || a.episode - b.episode);
+        if (!s || !follows || !mine.length) continue; for (const e of mine) this.db.run('INSERT OR IGNORE INTO news VALUES(?,?,?)', profile, e.id, now);
+        const one = mine.length === 1 && mine[0]; await this.push.send(profile, { title: s.name, body: one ? `S${one.season} E${one.episode}${one.name && !/^Episode \d+$/.test(one.name) ? ` ${one.name}` : ''} is ready to watch.` : `${mine.length} new episodes are ready to watch.`, url: `/title/${sid}`, tag: sid.slice(0, 32) });
+      }
+    }
   }
 
   // ---------- Watched without a connection ----------
@@ -241,6 +275,7 @@ export class Own {
     if (req.method === 'GET' && (m = p.match(/^\/Videos\/[0-9a-f]{32}\/hls\/([0-9a-f-]{36})\/([\w.]+)$/))) return this.hls(res, profile, m[1], m[2], t ? `?ApiKey=${url.searchParams.get('ApiKey')}` : '', cors);
     if (req.method === 'GET' && (m = p.match(/^\/Videos\/([0-9a-f]{32})\/subs\/(\d{1,5})\.vtt$/))) { const i = this.lib.items.get(m[1]); if (!i?.media) throw new Refused(404, 'Not found.'); const d = await readFile(await this.subs.file(i, Number(m[2]))); res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'content-length': d.length, 'cache-control': 'private, max-age=86400', ...cors }); return res.end(d); }
     if (req.method === 'GET' && (m = p.match(/^\/Videos\/([0-9a-f]{32})\/Trickplay\/\d+\/(\d{1,4})\.jpg$/))) { const i = this.lib.items.get(m[1]), d = i?.media && await readFile(path.join(this.prep.folder(i), `${m[2]}.jpg`)).catch(() => null); if (!d) throw new Refused(404, 'Not found.'); res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': d.length, 'cache-control': 'private, max-age=604800', 'x-content-type-options': 'nosniff' }); return res.end(d); }
+    if (req.method === 'GET' && (m = p.match(/^\/Match\/([0-9a-f]{32})\/(\d{1,2})$/)) && s?.account.role === 'owner') { const c = this.found?.get(m[1])?.[Number(m[2])]; if (!c?.poster) throw new Refused(404, 'Not found.'); return this.picture(res, c.poster, 240); }
     if (req.method === 'GET' && (m = p.match(/^\/Choices\/([0-9a-f]{32})\/(\w+)\/(\d{1,3})$/)) && s?.account.role === 'owner') { const c = (await this.choices(m[1]))[m[2]]?.[Number(m[3])]; if (!c) throw new Refused(404, 'Not found.'); return this.picture(res, c.url, 360); }
     if (t) throw new Refused(403, 'Not allowed.');
     if ((req.method === 'GET' || req.method === 'HEAD') && (m = p.match(/^\/Downloads\/([0-9a-f]{32})$/))) { const d = await this.downloads.open(profile, m[1]), plain = d.name.normalize('NFKD').replace(/[^\x20-\x7e]|["\\%]/g, ''); return this.send(req, res, d.file, { 'content-disposition': `attachment; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(d.name).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`)}` }, () => this.downloads.saved(m[1], ctx.device)); }
