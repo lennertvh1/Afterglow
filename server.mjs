@@ -9,6 +9,8 @@ import { Session, device, discover, sessionFor, stopAll } from './cast.mjs';
 import { Activity, browserName } from './activity.mjs';
 import { Own } from './own/own.mjs';
 import { restoreIfAsked } from './own/backup.mjs';
+import { Attempts } from './own/auth.mjs';
+import { Visits, allowed, proxies, tokenOf, visitor } from './guard.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8420);
@@ -26,6 +28,7 @@ const agent = new client.Agent({ keepAlive: true, maxSockets: 128 });
 
 const follows = await new JsonFile(path.join(DATA, 'follows.json'), {}).load();
 const settings = await new JsonFile(path.join(DATA, 'settings.json'), {}).load();
+const visits = new Visits(await new JsonFile(path.join(DATA, 'sessions.json'), {}).load()), attempts = new Attempts(), trusted = proxies(process.env.TRUST_PROXY);
 const maze = new TvMaze(path.join(DATA, 'tv-cache.json'), { base: process.env.TVMAZE_URL || undefined });
 await maze.load();
 const activity = new Activity(await new JsonFile(path.join(DATA, 'activity.json'), { list: [] }).load(), (u, id) => OWN ? own.call(u.id, 'GET', `/Items/${id}`, new URLSearchParams()) : jf(u.token, `/Items/${encodeURIComponent(id)}?userId=${u.id}`));
@@ -44,6 +47,9 @@ if (process.argv[2] === 'reset-password') {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const CSP = "default-src 'self'; img-src 'self' data: blob: https://static.tvmaze.com; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
 
+// Nothing that comes from Jellyfin or the media folders may run as a page of its own.
+const CSP_MEDIA = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const json = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
@@ -51,22 +57,21 @@ const json = (res, status, body) => {
 };
 
 // --- Proxy to Jellyfin ----------------------------------------------------
-const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'cookie']);
-// opts.body: already read request body. opts.done(status, response): called afterwards, for the activity log.
+const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'cookie', 'expect', 'content-length']);
+// opts.body: the request body, always read completely first, so slow senders never hold a connection to Jellyfin. opts.done(status, response): called afterwards, for the activity log.
 function proxy(req, res, url, opts = {}) {
   const headers = {};
   for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) headers[k] = v;
   headers.host = JELLYFIN.host;
-  if (req.headers['transfer-encoding']) headers['transfer-encoding'] = req.headers['transfer-encoding'];
   headers['x-forwarded-for'] = [req.headers['x-forwarded-for'], req.socket.remoteAddress].filter(Boolean).join(', ');
-  if (opts.body) { headers['content-length'] = opts.body.length; delete headers['transfer-encoding']; }
+  if (opts.body) headers['content-length'] = opts.body.length;
   if (opts.tap) delete headers['accept-encoding'];
   const up = client.request({
     protocol: JELLYFIN.protocol, hostname: JELLYFIN.hostname, port: JELLYFIN.port || undefined, agent,
     method: req.method, path: basePath + url.pathname.slice(3) + url.search, headers,
   }, r => {
     const out = {};
-    for (const [k, v] of Object.entries(r.headers)) if (!HOP.has(k) && k !== 'set-cookie') out[k] = v;
+    for (const [k, v] of Object.entries(r.headers)) if ((k === 'content-length' || !HOP.has(k)) && k !== 'set-cookie' && k !== 'content-security-policy' && k !== 'x-content-type-options') out[k] = v;
     res.writeHead(r.statusCode, out);
     r.pipe(res);
     if (opts.done) { const parts = []; let n = 0; r.on('data', c => { if (opts.tap && (n += c.length) < 262144) parts.push(c); }); r.on('end', () => Promise.resolve(opts.done(r.statusCode, Buffer.concat(parts))).catch(() => {})); }
@@ -79,7 +84,7 @@ function proxy(req, res, url, opts = {}) {
     json(res, 502, { error: 'Jellyfin cannot be reached.' });
   });
   res.on('close', () => up.destroy());
-  if (opts.body) up.end(opts.body); else req.pipe(up);
+  up.end(opts.body);
 }
 
 async function jf(token, p, { method = 'GET', body } = {}) {
@@ -110,36 +115,54 @@ const castIo = {
 };
 
 // --- Who is asking? Every request needs a valid Jellyfin token. ---
+// A session that was not used for a long time ends, also at Jellyfin itself.
+function alive(token) {
+  if (!visits.expired(token)) return;
+  sessions.delete(token); visits.block(token);
+  jf(token, '/Sessions/Logout', { method: 'POST' }).then(() => visits.forget(token), e => { if (e.status === 401) visits.forget(token); });
+  throw new HttpError(401, 'Your session has expired.');
+}
 const sessions = new Map();
 const whoami = req => OWN ? own.who(req) : byToken((req.headers['x-afterglow-token'] || '').trim());
 async function byToken(token) {
   if (!/^[A-Za-z0-9]{16,128}$/.test(token)) throw new HttpError(401, 'Sign in first.');
+  if (!OWN) alive(token);
   const hit = sessions.get(token);
-  if (hit && Date.now() - hit.at < 60e3) return hit;
+  if (hit && Date.now() - hit.at < 60e3) { visits.touch(token); return hit; }
   const u = await jf(token, '/Users/Me');
   if (sessions.size > 500) sessions.clear();
   const s = { at: Date.now(), token, id: u.Id, name: u.Name, admin: !!u.Policy?.IsAdministrator };
-  sessions.set(token, s);
+  sessions.set(token, s); visits.touch(token);
   return s;
 }
 // --- Activity: note what passes through, then let it continue unchanged ---
 async function rawBody(req, max = 262144) { const parts = []; let n = 0; for await (const c of req) { if ((n += c.length) > max) throw new HttpError(413, 'Too much data.'); parts.push(c); } return Buffer.concat(parts); }
 const parse = b => { try { return JSON.parse(b.toString('utf8')); } catch { return null; } };
-const address = req => (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
 async function watched(req, res, url) {
-  const p = url.pathname.slice(3), who = () => byToken(/Token="([A-Za-z0-9]+)"/.exec(req.headers.authorization || '')?.[1] || ''), device = browserName(req.headers['user-agent']);
+  const p = url.pathname.slice(3), ip = visitor(req, trusted).ip, token = tokenOf(req, url), who = () => byToken(token || ''), device = browserName(req.headers['user-agent']);
+  if (!allowed(req.method, p) || token === null) throw new HttpError(403, 'Not allowed.');
   if (req.method === 'POST' && /^\/Users\/AuthenticateByName$/i.test(p)) {
     // Only the outcome is kept, never what was typed.
-    return proxy(req, res, url, { tap: true, done: (status, b) => {
+    const body = await rawBody(req, 8192), keys = [`name:${String(parse(body)?.Username ?? '').normalize('NFKC').trim().toLowerCase().slice(0, 64)}`, `ip:${ip}`];
+    attempts.guard(...keys); attempts.miss(...keys);
+    return proxy(req, res, url, { body, tap: true, done: (status, b) => {
       const u = status === 200 && parse(b)?.User;
-      if (u) activity.add({ id: u.Id, name: u.Name }, 'signin', { device, ip: address(req) }); else if (status === 401) activity.add(null, 'denied', { device, ip: address(req) });
+      if (u) { attempts.clear(...keys); activity.add({ id: u.Id, name: u.Name }, 'signin', { device, ip }); } else if (status === 401) activity.add(null, 'denied', { device, ip });
     } });
   }
+  // A token that is new here is checked first, so only real sessions are remembered.
+  if (token) { alive(token); if (visits.known(token)) visits.touch(token); else await byToken(token); }
+  const body = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS' ? undefined : await rawBody(req);
+  if (token && /^\/Sessions\/Logout$/i.test(p)) {
+    // Signed out here right away, also when Jellyfin does not answer.
+    sessions.delete(token); visits.block(token);
+    return proxy(req, res, url, { body, done: status => { sessions.delete(token); if (status < 300 || status === 401) visits.forget(token); } });
+  }
   const play = req.method === 'POST' && /^\/Sessions\/Playing(\/Progress|\/Stopped)?$/i.exec(p);
-  if (play) { const body = await rawBody(req); return proxy(req, res, url, { body, done: async status => { if (status < 300) await activity.playback(await who(), play[1] || '', parse(body), device); } }); }
+  if (play) return proxy(req, res, url, { body, done: async status => { if (status < 300) await activity.playback(await who(), play[1] || '', parse(body), device); } });
   const mark = (req.method === 'POST' || req.method === 'DELETE') && /^\/User(Favorite|Played)Items\/([A-Za-z0-9-]+)$/i.exec(p);
-  if (mark) return proxy(req, res, url, { done: async status => { if (status < 300) await activity.mark(await who(), mark[1].toLowerCase() === 'favorite' ? 'list' : 'watched', req.method === 'POST', mark[2]); } });
-  proxy(req, res, url);
+  if (mark) return proxy(req, res, url, { body, done: async status => { if (status < 300) await activity.mark(await who(), mark[1].toLowerCase() === 'favorite' ? 'list' : 'watched', req.method === 'POST', mark[2]); } });
+  proxy(req, res, url, { body });
 }
 
 const libCache = new Map();
@@ -281,17 +304,19 @@ async function serveStatic(req, res, url) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://afterglow');
+    if (url.pathname.startsWith('/jf/')) { res.setHeader('content-security-policy', CSP_MEDIA); res.setHeader('x-content-type-options', 'nosniff'); }
     if (url.pathname.startsWith('/jf/')) return await (OWN ? own.http(req, res, url) : watched(req, res, url));
     if (OWN && url.pathname.startsWith('/api/news')) return await own.newsApi(req, res, url);
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     await serveStatic(req, res, url);
   } catch (e) {
-    if (!e.status) console.error(e);
+    if (!e.status && e.code !== 'ECONNRESET') console.error(e);
     if (res.headersSent) return res.destroy();
     json(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the server.', ...(e.wait && { wait: e.wait }), ...(e.pin && { pin: true }), ...(e.confirm && { confirm: true }) });
   }
 });
-server.requestTimeout = 0;
+// Requests are small; only answers, such as video, may take long.
+server.requestTimeout = 30e3;
 server.listen(PORT, () => console.log(`Afterglow is running on port ${PORT}${OWN ? '' : `, Jellyfin at ${JELLYFIN.origin}${basePath}`}`));
 if (own) own.start();
-for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await Promise.allSettled([stopAll(), own?.stop(), activity.flush(), follows.save(), settings.save(), maze.cache.save()]); process.exit(0); });
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await Promise.allSettled([stopAll(), own?.stop(), activity.flush(), follows.save(), settings.save(), !OWN && visits.file.save(), maze.cache.save()]); process.exit(0); });

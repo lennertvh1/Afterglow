@@ -16,6 +16,7 @@ import { Downloads } from './downloads.mjs';
 import { Folders } from './folders.mjs';
 import { Backups } from './backup.mjs';
 import { Push } from './push.mjs';
+import { SESSION_DAYS, proxies, visitor } from '../guard.mjs';
 
 const T = 1e7, HEX = /^[0-9a-f]{32}$/, MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' };
 const tag = s => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -29,7 +30,7 @@ async function body(req, max = 262144) {
 export class Own {
   constructor({ data, folders, maze, tmdb, publicUrl, trustProxy, deviceName, activity, onProfileGone, log, probeFile, fetchFn = fetch, backupDir, backupFiles = [], wants = () => true, onRestart = () => {} }) {
     this.db = openDb(path.join(data, 'afterglow.db')); this.art = path.join(data, 'artwork'); this.deviceName = deviceName; this.activity = activity; this.onProfileGone = onProfileGone || (() => {}); this.fetchFn = fetchFn; this.trustProxy = trustProxy;
-    this.db.run('CREATE TABLE IF NOT EXISTS synced(id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT'); this.db.run('CREATE TABLE IF NOT EXISTS news(profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, item TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(profile, item)) STRICT'); this.wants = wants; this.onRestart = onRestart; this.proxies = trustProxy === '1' || trustProxy === true ? true : String(trustProxy || '').split(',').map(s => s.trim()).filter(Boolean); this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log }); this.lastFile = 0;
+    this.db.run('CREATE TABLE IF NOT EXISTS synced(id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT'); this.db.run('CREATE TABLE IF NOT EXISTS news(profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, item TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(profile, item)) STRICT'); this.wants = wants; this.onRestart = onRestart; this.proxies = proxies(trustProxy); this.public = publicUrl ? new URL(publicUrl) : null; this.drawing = new Map(); this.streams = new Streams({ dir: path.join(data, 'playing'), log }); this.subs = new Subtitles({ dir: path.join(data, 'subtitles'), log }); this.lastFile = 0;
     this.prep = new Prep({ db: this.db, dir: path.join(data, 'thumbnails'), gpu: () => this.streams.gpu, busy: () => this.streams.busy || Date.now() - this.lastFile < 60000, log }); this.watcher = new Watcher(() => this.look());
     this.auth = new Auth(this.db, { webauthn: () => import('../webauthn.bundle.mjs').catch(() => import('./webauthn.mjs')), log }); this.folders = new Folders(this.db, folders); this.tmdb = new Tmdb(this.db, tmdb || {}); this.lib = new Library(this.db, { maze, roots: this.folders.active, tmdb: this.tmdb, log, probeFile }); this.downloads = new Downloads({ db: this.db, dir: path.join(data, 'downloads'), lib: this.lib, gpu: () => this.streams.gpu, log, side: async i => { const out = []; for (const s of (i.side || []).slice(0, 12)) { const f = await this.subs.file(i, s.Index).catch(() => null); if (f) out.push({ path: f, Language: s.Language }); } return out; } });
     this.lib.onNew = l => this.announce(l).catch(e => log?.(`Notifications: ${e.message}`)); this.backups = new Backups({ db: this.db, data, dir: backupDir || path.join(data, 'backups'), files: backupFiles, log }); this.push = new Push(this.db, { fetchFn, subject: () => this.public?.protocol === 'https:' ? this.public.origin : 'mailto:afterglow@example.invalid', log });
@@ -55,11 +56,12 @@ export class Own {
 
   // ---------- Who is asking ----------
   ctx(req) {
-    const host = req.headers.host || '', peer = (req.socket.remoteAddress || '').replace(/^::ffff:/, ''), fwd = this.proxies === true || this.proxies.includes(peer) ? req.headers['x-forwarded-for']?.split(',').at(-1).trim() || null : null, secure = !!this.public && this.public.protocol === 'https:' && host === this.public.host;
-    return { ip: fwd || peer, away: !!fwd && !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|fd|fe80|::1$)/.test(fwd), device: this.deviceName(req.headers['user-agent']), secure, origin: secure ? this.public.origin : `http://${host}` };
+    const host = req.headers.host || '', { ip, fwd } = visitor(req, this.proxies), secure = !!this.public && this.public.protocol === 'https:' && host === this.public.host;
+    return { ip, away: !!fwd && !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|fd|fe80|::1$)/.test(fwd), device: this.deviceName(req.headers['user-agent']), secure, origin: secure ? this.public.origin : `http://${host}` };
   }
-  cookie(ctx, token) { return `${ctx.secure ? '__Host-afterglow' : 'afterglow'}=${token || ''}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? 5184000 : 0}${ctx.secure ? '; Secure' : ''}`; }
-  session(req, ctx = this.ctx(req)) { const name = ctx.secure ? '__Host-afterglow' : 'afterglow', m = (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith(`${name}=`)); return this.auth.session(m?.slice(name.length + 1)); }
+  cookie(ctx, token) { return `${ctx.secure ? '__Host-afterglow' : 'afterglow'}=${token || ''}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? SESSION_DAYS * 86400 : 0}${ctx.secure ? '; Secure' : ''}`; }
+  secret(req, ctx) { const name = ctx.secure ? '__Host-afterglow' : 'afterglow', m = (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith(`${name}=`)); return m?.slice(name.length + 1); }
+  session(req, ctx = this.ctx(req)) { return this.auth.session(this.secret(req, ctx)); }
   // Other websites cannot make changes in someone's name.
   sameSite(req, ctx) { if (req.method === 'GET' || req.method === 'HEAD') return; const o = req.headers.origin, f = req.headers['sec-fetch-site']; if ((o && o !== ctx.origin) || (f && f !== 'same-origin' && f !== 'none')) throw new Refused(403, 'This request came from another website.'); }
   // A signed-in profile, in the shape the rest of the server uses.
@@ -71,7 +73,8 @@ export class Own {
     const enter = r => { this.activity()?.add({ id: r.session.profile?.id || null, name: r.session.account.name }, 'signin', { device: ctx.device, ip: ctx.ip }); return json(res, 200, this.state(r.session, ctx), { 'set-cookie': this.cookie(ctx, r.token) }); };
     const attempt = async f => { try { return enter(await f()); } catch (e) { if (e.status === 401) this.activity()?.add(null, 'denied', { device: ctx.device, ip: ctx.ip }); throw e; } };
     let s = this.session(req, ctx); const again = () => json(res, 200, this.state(this.session(req, ctx), ctx));
-    if (p === '' && m === 'GET') return json(res, 200, this.state(s, ctx));
+    // Every visit starts here: the cookie gets its full time again, just like the session itself.
+    if (p === '' && m === 'GET') return json(res, 200, this.state(s, ctx), s ? { 'set-cookie': this.cookie(ctx, this.secret(req, ctx)) } : {});
     if (p === '/setup/check' && m === 'POST') { A.checkSetup((await body(req)).code); return json(res, 200, { ok: true }); }
     if (p === '/setup' && m === 'POST') { const b = await body(req); return attempt(() => A.setup(b, ctx)); }
     if (p === '/signin' && m === 'POST') { const b = await body(req); return attempt(() => A.signIn(b, ctx)); }

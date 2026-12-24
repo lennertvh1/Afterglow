@@ -1,6 +1,6 @@
 // Activity log: what was watched, changed and who signed in. Recorded by the server from
 // the traffic that already passes through it, so it also covers casting.
-const MAX = 5000, TICKS = 1e7;
+const MAX = 5000, MAX_DENIED = 500, TICKS = 1e7;
 
 export function browserName(ua = '') {
   const tv = /AfterglowTV\/[\d.]+ \(([\w .+-]{1,40})\)/.exec(ua); if (tv) return tv[1];
@@ -18,6 +18,8 @@ export class Activity {
   flush() { clearTimeout(this.timer); this.timer = null; return this.file.save(); }
   add(user, kind, o) {
     const e = { id: ++this.seq, at: this.now(), kind, userId: user?.id || null, user: user?.name || null, ...o };
+    // Someone who keeps guessing passwords must not push everything else out of the log.
+    if (kind === 'denied' && this.list.filter(x => x.kind === 'denied').length >= MAX_DENIED) this.list.splice(this.list.findIndex(x => x.kind === 'denied'), 1);
     this.list.push(e); if (this.list.length > MAX) this.list.splice(0, this.list.length - MAX); this.save(); return e;
   }
   async item(user, id) {

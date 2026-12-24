@@ -5,6 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY build.mjs ./
 COPY src ./src
+COPY guard.mjs ./
 COPY own ./own
 COPY public ./public
 RUN node build.mjs && mkdir /data
@@ -21,7 +22,7 @@ ENV NODE_ENV=production PORT=8420 DATA_DIR=/data
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/webauthn.bundle.mjs ./
 COPY --from=build --chown=node:node /data /data
-COPY package.json server.mjs tv.mjs cast.mjs activity.mjs ./
+COPY package.json server.mjs tv.mjs cast.mjs activity.mjs guard.mjs ./
 COPY own ./own
 # Optional: a TMDB key for everyone who uses this image. Comes from a build secret, so it is never in the repository.
 RUN --mount=type=secret,id=tmdb sh -c 'if [ -s /run/secrets/tmdb ]; then cp /run/secrets/tmdb tmdb.key && chmod 444 tmdb.key; fi'

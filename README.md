@@ -5,7 +5,7 @@ Jellyfin provides the files, accounts and streaming behind the scenes.
 
 ## Getting started
 
-You need a Jellyfin server, version 10.11 or newer.
+You need a Jellyfin server, version 10.11.10 or newer. Older versions have [known](https://github.com/jellyfin/jellyfin/security/advisories) security problems.
 
 1. Download [`compose.yaml`](compose.yaml) and set `JELLYFIN_URL` to the address of your Jellyfin server.
 2. Run `docker compose up -d`.
@@ -37,7 +37,10 @@ The `next` image can run on its own, in one container: [`compose.standalone.yaml
 - Followed shows are stored in `follows.json` in the `/data` volume.
 - Play on TV: the server finds Chromecast and Android TV devices itself. Both must be on the same network. Without host networking, set `CAST_DEVICES="Living room=192.168.1.20"`.
 - Activity: the log lives in `activity.json` and keeps the last 5,000 entries. Everyone sees their own; Jellyfin administrators can see everyone's.
-- Only expose the app to the internet over https: sign-in details pass through it.
+- Sessions end after 30 days without use. Repeated wrong passwords have to wait longer and longer.
+- Only expose the app to the internet over https: sign-in details pass through it. With a reverse proxy in front of it, set `TRUST_PROXY=1`, so wrong passwords count per visitor and not for everyone together. Only do this when Afterglow cannot be reached around the proxy.
+- With Jellyfin and visitors from the internet: add the address of Afterglow, and of your reverse proxy, to Known proxies under Networking in Jellyfin. Otherwise Jellyfin takes everyone for a visitor on your own network.
+- Through Afterglow only the parts of Jellyfin that the app uses can be reached. Manage Jellyfin at its own address.
 
 ## Development
 

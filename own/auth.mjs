@@ -2,6 +2,7 @@
 // Sessions live in an HttpOnly cookie; the database only holds a hash of them.
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
+import { SESSION_DAYS } from '../guard.mjs';
 
 const DAY = 864e5, argon2 = promisify(crypto.argon2), COST = { parallelism: 1, tagLength: 32, memory: 65536, passes: 3 };
 export class Refused extends Error { constructor(status, msg, extra) { super(msg); this.status = status; Object.assign(this, extra); } }
@@ -26,14 +27,22 @@ export function weakness(pw, name) {
   return null;
 }
 
-export class Auth {
-  constructor(db, { webauthn, now = Date.now, log = console.log } = {}) { Object.assign(this, { db, webauthn, now }); this.tries = new Map(); this.challenges = new Map(); this.dummy = hashPassword(secret()); if (this.needsSetup) { this.setupCode = String(crypto.randomInt(0, 1e8)).padStart(8, '0'); log(`\n  First start. Open Afterglow and enter this setup code: ${this.setupCode.slice(0, 4)} ${this.setupCode.slice(4)}\n`); } }
-  get needsSetup() { return !this.db.get('SELECT 1 FROM accounts LIMIT 1'); }
-
-  // Five free attempts per name and per address, then a wait that doubles each time, up to 15 minutes.
+// Five free attempts per name and per address, then a wait that doubles each time, up to 15 minutes.
+// Count an attempt before checking it, so many guesses at the same moment do not slip through together.
+export class Attempts {
+  constructor(now = Date.now) { this.now = now; this.tries = new Map(); }
   guard(...keys) { const t = this.now(); for (const k of keys) { const r = this.tries.get(k); if (r && r.until > t) { const s = Math.ceil((r.until - t) / 1000); throw new Refused(429, `Too many attempts. Try again in ${s < 90 ? `${s} seconds` : `${Math.ceil(s / 60)} minutes`}.`, { wait: s }); } } }
   miss(...keys) { const t = this.now(); if (this.tries.size > 5000) for (const [k, r] of this.tries) if (t - r.at > 36e5) this.tries.delete(k); for (const k of keys) { const r = this.tries.get(k) || { n: 0 }; if (t - r.at > 36e5) r.n = 0; r.n++; r.at = t; r.until = r.n >= 5 ? t + Math.min(9e5, 2 ** (r.n - 5) * 5000) : 0; this.tries.set(k, r); } }
-  clearMisses(...keys) { for (const k of keys) this.tries.delete(k); }
+  clear(...keys) { for (const k of keys) this.tries.delete(k); }
+}
+
+export class Auth {
+  constructor(db, { webauthn, now = Date.now, log = console.log } = {}) { Object.assign(this, { db, webauthn, now }); this.attempts = new Attempts(now); this.challenges = new Map(); this.dummy = hashPassword(secret()); db.run('UPDATE sessions SET expires=used+? WHERE expires>used+?', SESSION_DAYS * DAY, SESSION_DAYS * DAY); if (this.needsSetup) { this.setupCode = String(crypto.randomInt(0, 1e8)).padStart(8, '0'); log(`\n  First start. Open Afterglow and enter this setup code: ${this.setupCode.slice(0, 4)} ${this.setupCode.slice(4)}\n`); } }
+  get needsSetup() { return !this.db.get('SELECT 1 FROM accounts LIMIT 1'); }
+
+  guard(...keys) { this.attempts.guard(...keys); }
+  miss(...keys) { this.attempts.miss(...keys); }
+  clearMisses(...keys) { this.attempts.clear(...keys); }
 
   name(v) { const s = String(v ?? '').normalize('NFKC').trim().replace(/\s+/g, ' '); if (s.length < 2 || s.length > 32 || /[\p{C}<>]/u.test(s)) throw new Refused(400, 'Use a name of 2 to 32 characters.'); return s; }
   account(id) { return this.db.get('SELECT * FROM accounts WHERE id=?', id); }
@@ -59,30 +68,30 @@ export class Auth {
     this.checkSetup(code); const id = await this.create({ name, password, role: 'owner' }); this.setupCode = null; return this.open(id, ctx);
   }
   async signIn({ name, password }, ctx) {
-    const key = String(name ?? '').normalize('NFKC').trim().toLowerCase().slice(0, 64), keys = [`name:${key}`, `ip:${ctx.ip}`]; this.guard(...keys);
+    const key = String(name ?? '').normalize('NFKC').trim().toLowerCase().slice(0, 64), keys = [`name:${key}`, `ip:${ctx.ip}`]; this.guard(...keys); this.miss(...keys);
     const a = this.db.get('SELECT * FROM accounts WHERE name_key=?', key);
     // Unknown names cost the same time, so nobody can find out which names exist.
     const ok = await checkPassword(String(password ?? '').slice(0, 256), a?.password || await this.dummy);
-    if (!a || !a.password || !ok) { this.miss(...keys); throw new Refused(401, 'Incorrect name or password.'); }
+    if (!a || !a.password || !ok) throw new Refused(401, 'Incorrect name or password.');
     this.clearMisses(...keys); return this.open(a.id, ctx);
   }
 
   open(account, ctx) {
     const token = secret(), t = this.now(), list = this.profiles(account);
     this.db.run('DELETE FROM sessions WHERE expires<?', t);
-    this.db.run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?)', sha(token), account, list.length === 1 && !list[0].locked ? list[0].id : null, ctx.device || null, ctx.ip || null, t, t, t + 60 * DAY, t);
+    this.db.run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?)', sha(token), account, list.length === 1 && !list[0].locked ? list[0].id : null, ctx.device || null, ctx.ip || null, t, t, t + SESSION_DAYS * DAY, t);
     return { token, session: this.session(token) };
   }
   session(token) {
     if (!token || !/^[\w-]{43}$/.test(token)) return null; const hash = sha(token), t = this.now(), s = this.db.get('SELECT * FROM sessions WHERE hash=? AND expires>?', hash, t); if (!s) return null;
-    if (t - s.used > 36e5) this.db.run('UPDATE sessions SET used=?, expires=? WHERE hash=?', t, t + 60 * DAY, hash);
+    if (t - s.used > 36e5) this.db.run('UPDATE sessions SET used=?, expires=? WHERE hash=?', t, t + SESSION_DAYS * DAY, hash);
     const a = this.account(s.account), p = s.profile && this.db.get('SELECT id,name,hue FROM profiles WHERE id=?', s.profile);
     return { hash, account: { id: a.id, name: a.name, role: a.role, hasPassword: !!a.password }, profile: p || null, proof: s.proof };
   }
   close(hash) { this.db.run('DELETE FROM sessions WHERE hash=?', hash); }
   // Sensitive changes need a fresh sign-in, at most ten minutes old.
   fresh(s) { if (this.now() - s.proof > 6e5) throw new Refused(403, 'Confirm that it is you first.', { confirm: true }); }
-  async confirm(s, password, ctx) { const k = [`confirm:${s.account.id}`, `ip:${ctx.ip}`]; this.guard(...k); if (!await checkPassword(String(password ?? '').slice(0, 256), this.account(s.account.id).password)) { this.miss(...k); throw new Refused(403, 'Incorrect password.'); } this.clearMisses(...k); this.db.run('UPDATE sessions SET proof=? WHERE hash=?', this.now(), s.hash); }
+  async confirm(s, password, ctx) { const k = [`confirm:${s.account.id}`, `ip:${ctx.ip}`]; this.guard(...k); this.miss(...k); if (!await checkPassword(String(password ?? '').slice(0, 256), this.account(s.account.id).password)) throw new Refused(403, 'Incorrect password.'); this.clearMisses(...k); this.db.run('UPDATE sessions SET proof=? WHERE hash=?', this.now(), s.hash); }
   async changePassword(s, password) {
     this.fresh(s); const weak = weakness(password, s.account.name); if (weak) throw new Refused(400, weak); const h = await hashPassword(password);
     this.db.tx(() => { this.db.run('UPDATE accounts SET password=? WHERE id=?', h, s.account.id); this.db.run('DELETE FROM sessions WHERE account=? AND hash<>?', s.account.id, s.hash); });
@@ -95,7 +104,7 @@ export class Auth {
   async pinHash(pin) { if (pin == null || pin === '') return null; if (!/^\d{4,8}$/.test(pin)) throw new Refused(400, 'A PIN has 4 to 8 digits.'); return hashPassword(pin); }
   async pick(s, id, pin) {
     const p = this.mine(s, id);
-    if (p.pin) { const k = `pin:${p.id}`; this.guard(k); if (!pin) throw new Refused(403, 'Enter the PIN.', { pin: true }); if (!await checkPassword(String(pin), p.pin)) { this.miss(k); throw new Refused(403, 'Incorrect PIN.', { pin: true }); } this.clearMisses(k); }
+    if (p.pin) { const k = `pin:${p.id}`; this.guard(k); if (!pin) throw new Refused(403, 'Enter the PIN.', { pin: true }); this.miss(k); if (!await checkPassword(String(pin), p.pin)) throw new Refused(403, 'Incorrect PIN.', { pin: true }); this.clearMisses(k); }
     this.db.run('UPDATE sessions SET profile=? WHERE hash=?', p.id, s.hash);
   }
   hue(v) { return Number.isInteger(v) && v >= 0 && v < 360 ? v : crypto.randomInt(360); }
